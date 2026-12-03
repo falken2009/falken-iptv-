@@ -524,9 +524,15 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         var frozen = 0
         var lastPos = -1L
         var lastFrames = -1
+        var lastAudio = -1
+        var hadAudio = false
+        var mute = 0
         while (true) {
             delay(2_000)
-            if (watched !== latest) { watched = latest; everStarted = false; stuck = 0; frozen = 0; lastPos = -1L; lastFrames = -1 }
+            if (watched !== latest) {
+                watched = latest; everStarted = false; stuck = 0; frozen = 0; lastPos = -1L; lastFrames = -1
+                lastAudio = -1; hadAudio = false; mute = 0
+            }
             if (player.isPlaying) everStarted = true
             // Film ou épisode qui ne démarre pas au bout de 15 s : VLC prend le relais
             if (!latest.live && error == null && !useVlc) {
@@ -555,6 +561,18 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                     continue
                 }
                 if (!still) retries = 0
+                // Son coupé : l'image avance mais plus aucun son n'est décodé (ou la piste son a disparu)
+                val audio = player.audioDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount } ?: -1
+                val audioAlive = player.audioFormat != null && audio >= 0 && audio != lastAudio
+                if (audioAlive && lastAudio >= 0) hadAudio = true
+                lastAudio = audio
+                mute = if (hadAudio && !still && !audioAlive) mute + 2 else 0
+                if (mute >= 4) {
+                    mute = 0; hadAudio = false; lastAudio = -1
+                    show("🔊 Son perdu : reconnexion…")
+                    if (retries >= 2) switchToVlc() else reconnect()
+                    continue
+                }
                 // Le son passe mais pas l'image (écran noir) : VLC prend le relais
                 black = if (player.videoSize.width == 0) black + 2 else 0
                 if (black >= 8) { black = 0; switchToVlc() }

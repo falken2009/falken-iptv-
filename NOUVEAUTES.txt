@@ -7,3 +7,4 @@ Accueil : cadre noir autour des tuiles (TV en direct, Guide, Films, Séries…)
 Accueil : icônes en couleur sur les tuiles
 Couleurs : rouge un peu moins vif
 Couleurs : rouge bordeaux
+Chaînes : si le son se coupe alors que l'image continue, reconnexion automatique (puis VLC si ça recommence)
