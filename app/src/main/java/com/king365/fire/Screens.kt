@@ -519,6 +519,15 @@ fun SettingsScreen(onLogout: () -> Unit, onSwitch: (Prefs.Subscription) -> Unit,
                 surLaDerniere = !surLaDerniere
                 Prefs.startOnLastChannel = surLaDerniere
             }
+            // Lecteur des chaînes en direct
+            var directVlc by remember { mutableStateOf(Prefs.liveWithVlc) }
+            ButtonTile(
+                (if (directVlc) "☑" else "☐") + "  Lire les chaînes en direct avec VLC",
+                Modifier.fillMaxWidth(), primary = false
+            ) {
+                directVlc = !directVlc
+                Prefs.liveWithVlc = directVlc
+            }
             PremiumSettings()
             ConnectionCheckPanel()
             if (BuildConfig.TMDB_ALLOWED) TmdbSettings()

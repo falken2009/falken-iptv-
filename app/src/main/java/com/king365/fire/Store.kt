@@ -439,6 +439,11 @@ object Prefs {
         get() = sp.getBoolean("startOnLast", false)
         set(v) = sp.edit().putBoolean("startOnLast", v).apply()
 
+    /// Chaînes en direct lues directement avec VLC (son et formats plus fiables)
+    var liveWithVlc: Boolean
+        get() = sp.getBoolean("liveWithVlc", true)
+        set(v) = sp.edit().putBoolean("liveWithVlc", v).apply()
+
     /// Chaîne en cours, pour la rouvrir au prochain démarrage et pour le bouton « chaîne précédente »
     var lastChannel: PlayItem? = null
         private set
