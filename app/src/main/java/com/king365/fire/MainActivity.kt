@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
         // disparaître de l'écran d'accueil du Fire Stick
         AppIcon.apply(this, Prefs.theme)
         CatalogCache.init(this)
+        XmlTv.init(this)
         Tmdb.init(this)
         LiveFormat.init(this)
         VlcMemory.init(this)

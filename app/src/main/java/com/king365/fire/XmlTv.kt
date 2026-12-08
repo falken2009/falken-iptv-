@@ -1,6 +1,10 @@
 package com.king365.fire
 
+import android.content.Context
 import android.util.Xml
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +45,55 @@ object XmlTv {
 
     fun clear() { loadedAt = 0L }
 
+    // ----- Historique : les programmes passés restent connus pour le replay -----
+    // Le guide public ne contient que les jours à venir : en le gardant chaque jour sur la Fire TV,
+    // le replay retrouve au fil des jours le vrai nom des émissions passées (15 jours gardés).
+    private var historyFile: File? = null
+
+    fun init(context: Context) {
+        historyFile = File(context.filesDir, "guide-historique.json")
+    }
+
+    private fun readHistory(): Map<String, List<Programme>> = runCatching {
+        val f = historyFile?.takeIf { it.exists() } ?: return emptyMap()
+        val root = JSONObject(f.readText())
+        root.keys().asSequence().associateWith { id ->
+            val arr = root.getJSONArray(id)
+            (0 until arr.length()).map { i ->
+                val p = arr.getJSONArray(i)
+                Programme(
+                    title = p.getString(2), desc = p.optString(3).ifEmpty { null },
+                    start = p.getLong(0), stop = p.getLong(1), serverStart = p.getString(4), hasArchive = true
+                )
+            }
+        }
+    }.getOrDefault(emptyMap())
+
+    private fun writeHistory(data: Map<String, List<Programme>>) {
+        val f = historyFile ?: return
+        runCatching {
+            val root = JSONObject()
+            for ((id, list) in data) {
+                val arr = JSONArray()
+                for (p in list) arr.put(JSONArray().put(p.start).put(p.stop).put(p.title).put(p.desc?.take(300) ?: "").put(p.serverStart))
+                root.put(id, arr)
+            }
+            f.writeText(root.toString())
+        }
+    }
+
+    /// Ancien historique + nouveau guide, sans doublons, 15 jours maximum
+    private fun merge(old: Map<String, List<Programme>>, fresh: Map<String, List<Programme>>): Map<String, List<Programme>> {
+        val now = System.currentTimeMillis()
+        val limit = now - 15L * 86_400_000
+        return (old.keys + fresh.keys).associateWith { id ->
+            val byStart = LinkedHashMap<Long, Programme>()
+            old[id].orEmpty().forEach { if (it.stop > limit) byStart[it.start] = it }
+            fresh[id].orEmpty().forEach { byStart[it.start] = it }
+            byStart.values.map { it.copy(hasArchive = it.start < now) }.sortedBy { it.start }
+        }.filterValues { it.isNotEmpty() }
+    }
+
     /// « TF1 HD », « FR: TF1 FHD », « TF1.fr » → « tf1 »
     fun simplify(name: String): String {
         var n = Normalizer.normalize(name.lowercase(Locale.ROOT), Normalizer.Form.NFD)
@@ -57,7 +110,8 @@ object XmlTv {
     suspend fun forChannel(channel: LiveChannel): List<Programme> {
         ensure()
         channel.epgId?.let { id -> byId[id]?.let { return it } }
-        val key = byName[simplify(channel.name)] ?: return emptyList()
+        val key = byName[simplify(channel.name)]
+            ?: byId.keys.firstOrNull { simplify(it) == simplify(channel.name) } ?: return emptyList()
         return byId[key] ?: emptyList()
     }
 
@@ -86,7 +140,9 @@ object XmlTv {
             val result = runCatching { load(source, wantedIds, wantedNames) }
             val programmes = result.getOrNull()?.first.orEmpty()
             if (programmes.isNotEmpty()) {
-                byId = programmes
+                val merged = merge(readHistory(), programmes)
+                writeHistory(merged)
+                byId = merged
                 byName = result.getOrNull()?.second.orEmpty()
                 loadedAt = System.currentTimeMillis()
                 status = "Guide complet : ${programmes.size} chaînes ($label)"
@@ -95,6 +151,7 @@ object XmlTv {
             failures += "$label : " + (result.exceptionOrNull()?.let { friendlyMessage(it) } ?: "aucune chaîne reconnue")
         }
         status = "Guide complet indisponible · " + failures.joinToString(" · ")
+        if (byId.isEmpty()) byId = readHistory()
         loadedAt = System.currentTimeMillis() - REFRESH_MS + 10 * 60_000 // nouvel essai dans 10 min
     }
 

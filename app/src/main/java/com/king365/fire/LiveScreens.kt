@@ -324,32 +324,15 @@ fun ReplayScreen(nav: Navigator) {
                     when {
                         loadingProgrammes -> Loading()
                         shown.isEmpty() -> Message("Rien à revoir ce jour-là")
-                        else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(4.dp)) {
-                            items(shown) { p ->
-                                FocusCard(
-                                    onClick = {
-                                        val url = Session.api?.replayUrl(ch, p) ?: return@FocusCard
-                                        nav.go(Screen.Play(PlayItem(
-                                            title = "${ch.name} · ${p.title}", url = url, replay = true,
-                                            replayInfo = Session.api?.replayInfo(ch, p)
-                                        )))
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    focusedScale = 1.02f
-                                ) {
-                                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(hour(p.start), fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.width(60.dp))
-                                        ReplayThumb(p.title, ch.icon)
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(p.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            p.desc?.let { Text(it, fontSize = 12.sp, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                                        }
-                                        Text(formatDuration(p.stop - p.start), fontSize = 12.sp, color = Muted)
-                                    }
-                                }
-                            }
+                        dayProgrammes.isEmpty() -> Column {
+                            Text(
+                                "Programme de ce jour inconnu : choisis l'heure à revoir. " +
+                                    "Les noms des émissions apparaîtront au fil des jours, l'appli garde le guide chaque jour.",
+                                color = Muted, fontSize = 13.sp, modifier = Modifier.padding(4.dp)
+                            )
+                            ReplayList(shown, ch, nav)
                         }
+                        else -> ReplayList(shown, ch, nav)
                     }
                 }
             }
@@ -357,11 +340,41 @@ fun ReplayScreen(nav: Navigator) {
     }
 }
 
+@Composable
+private fun ReplayList(shown: List<Programme>, ch: LiveChannel, nav: Navigator) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(4.dp)) {
+            items(shown) { p ->
+                FocusCard(
+                    onClick = {
+                        val url = Session.api?.replayUrl(ch, p) ?: return@FocusCard
+                        nav.go(Screen.Play(PlayItem(
+                            title = "${ch.name} · ${p.title}", url = url, replay = true,
+                            replayInfo = Session.api?.replayInfo(ch, p)
+                        )))
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    focusedScale = 1.02f
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(hour(p.start), fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.width(60.dp))
+                        ReplayThumb(p.title, ch.icon)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(p.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            p.desc?.let { Text(it, fontSize = 12.sp, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        }
+                        Text(formatDuration(p.stop - p.start), fontSize = 12.sp, color = Muted)
+                    }
+                }
+            }
+        }
+}
+
 /// Image du programme, à côté de son descriptif : l'affiche si TMDB la connaît, sinon le logo de la chaîne
 @Composable
 private fun ReplayThumb(title: String, logo: String?) {
     var poster by remember(title) { mutableStateOf<String?>(null) }
-    LaunchedEffect(title) { poster = Tmdb.programmePoster(title) }
+    LaunchedEffect(title) { if (!title.endsWith("programme inconnu")) poster = Tmdb.programmePoster(title) }
     Box(
         Modifier.width(60.dp).height(84.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A2A2A)),
         contentAlignment = Alignment.Center

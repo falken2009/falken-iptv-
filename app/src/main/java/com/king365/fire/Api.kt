@@ -421,7 +421,7 @@ class XtreamApi(server: String, val username: String, val password: String) {
         return generateSequence(dayStart) { it + 3_600_000 }.takeWhile { it < dayEnd && it + 3_600_000 < now }
             .map { s ->
                 Programme(
-                    title = "Créneau ${hour.format(Date(s))} – ${hour.format(Date(s + 3_600_000))}",
+                    title = "${hour.format(Date(s))} – ${hour.format(Date(s + 3_600_000))} · programme inconnu",
                     desc = null, start = s, stop = s + 3_600_000,
                     serverStart = fmt.format(Date(s)), hasArchive = true
                 )
