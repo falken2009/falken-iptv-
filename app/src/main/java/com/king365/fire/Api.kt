@@ -359,29 +359,68 @@ class XtreamApi(server: String, val username: String, val password: String) {
 
     fun liveUrl(channel: LiveChannel) = "$host/live/${enc(username)}/${enc(password)}/${channel.id}.ts"
 
-    private fun programmes(root: JSONObject): List<Programme> =
-        (root.optJSONArray("epg_listings")?.objects() ?: emptyList()).map { p ->
+    /// Programmes du guide / replay. Les serveurs varient : liste ou objet, dates en secondes ou en texte,
+    /// has_archive en "1", 1 ou true… on accepte toutes ces formes.
+    private fun programmes(root: JSONObject): List<Programme> {
+        val raw = root.opt("epg_listings")
+        val items: List<JSONObject> = when (raw) {
+            is JSONArray -> raw.objects()
+            is JSONObject -> raw.keys().asSequence().mapNotNull { raw.optJSONObject(it) }.toList()
+            else -> emptyList()
+        }
+        val local = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        fun time(p: JSONObject, stamp: String, vararg texts: String): Long {
+            p.num(stamp)?.let { if (it > 0) return (it * 1000).toLong() }
+            for (k in texts) p.str(k)?.let { t -> runCatching { local.parse(t.take(19))?.time }.getOrNull()?.let { return it } }
+            return 0L
+        }
+        return items.map { p ->
+            val archive = p.str("has_archive")?.lowercase()
             Programme(
                 title = decode64(p.str("title")) ?: "Programme",
                 desc = decode64(p.str("description")),
-                start = ((p.num("start_timestamp") ?: 0.0) * 1000).toLong(),
-                stop = ((p.num("stop_timestamp") ?: 0.0) * 1000).toLong(),
+                start = time(p, "start_timestamp", "start"),
+                stop = time(p, "stop_timestamp", "stop", "end"),
                 serverStart = p.str("start") ?: "",
-                hasArchive = p.str("has_archive") == "1"
+                hasArchive = archive == "1" || archive == "true"
             )
-        }.sortedBy { it.start }
+        }.filter { it.start > 0 }.sortedBy { it.start }
+    }
+
+    private fun json(text: String): JSONObject {
+        val t = text.trimStart('\uFEFF').trim()
+        return if (t.startsWith("{")) runCatching { JSONObject(t) }.getOrDefault(JSONObject()) else JSONObject()
+    }
 
     suspend fun shortEpg(streamId: String): List<Programme> {
         val text = get(mapOf("action" to "get_short_epg", "stream_id" to streamId, "limit" to "12")).trim()
-        val root = if (text.startsWith("{")) JSONObject(text) else JSONObject()
-        val list = programmes(root)
+        val list = programmes(json(text))
         Epg.debug = "Chaîne $streamId : ${list.size} programme(s) · réponse : " +
             text.replace(Regex("\\s+"), " ").take(140)
         return list
     }
 
-    suspend fun archive(streamId: String) =
-        programmes(obj("get_simple_data_table", mapOf("stream_id" to streamId)))
+    suspend fun archive(streamId: String): List<Programme> {
+        val text = get(mapOf("action" to "get_simple_data_table", "stream_id" to streamId))
+        val list = programmes(json(text))
+        Epg.debug = "Replay $streamId : ${list.size} programme(s) · réponse : " +
+            text.trim().replace(Regex("\\s+"), " ").take(140)
+        return list
+    }
+
+    /// Replay sans guide : créneaux d'une heure (heure de l'appareil, comme celle du serveur en France)
+    fun hourSlots(dayStart: Long, dayEnd: Long, now: Long): List<Programme> {
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        val hour = SimpleDateFormat("HH:mm", Locale.FRANCE)
+        return generateSequence(dayStart) { it + 3_600_000 }.takeWhile { it < dayEnd && it + 3_600_000 < now }
+            .map { s ->
+                Programme(
+                    title = "Créneau ${hour.format(Date(s))} – ${hour.format(Date(s + 3_600_000))}",
+                    desc = null, start = s, stop = s + 3_600_000,
+                    serverStart = fmt.format(Date(s)), hasArchive = true
+                )
+            }.toList()
+    }
 
     /// /timeshift/utilisateur/motdepasse/durée/AAAA-MM-JJ:HH-MM/id.ts
     fun replayUrl(channel: LiveChannel, p: Programme): String {

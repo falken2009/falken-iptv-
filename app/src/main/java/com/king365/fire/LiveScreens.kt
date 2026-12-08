@@ -315,7 +315,10 @@ fun ReplayScreen(nav: Navigator) {
                     Spacer(Modifier.height(10.dp))
                     val (from, to) = dayRange(dayOffset)
                     val now = System.currentTimeMillis()
-                    val shown = programmes.filter { it.start in from until to && it.stop < now && it.hasArchive }
+                    // Programme du jour (has_archive pas toujours renseigné : la chaîne a le replay, ça suffit)
+                    val dayProgrammes = programmes.filter { it.start in from until to && it.stop < now && (it.hasArchive || ch.hasArchive) }
+                    // Pas de guide pour ce jour : créneaux d'une heure pour pouvoir quand même revoir
+                    val shown = (dayProgrammes.ifEmpty { Session.api?.hourSlots(from, to, now) ?: emptyList() })
                         .sortedByDescending { it.start }
                     when {
                         loadingProgrammes -> Loading()

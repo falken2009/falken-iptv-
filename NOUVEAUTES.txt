@@ -9,3 +9,4 @@ Couleurs : rouge un peu moins vif
 Couleurs : rouge bordeaux
 Chaînes : si le son se coupe alors que l'image continue, reconnexion automatique (puis VLC si ça recommence)
 Chaînes en direct : lues directement avec VLC (option dans Réglages)
+Replay et guide : lecture plus souple des programmes du fournisseur ; si un jour n'a pas de programmes, créneaux d'une heure pour revoir quand même
