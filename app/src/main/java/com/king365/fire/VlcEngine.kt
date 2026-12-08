@@ -16,7 +16,7 @@ import org.videolan.libvlc.util.VLCVideoLayout
 class VlcEngine(context: Context) {
     private val libVlc = LibVLC(
         context.applicationContext,
-        arrayListOf("--network-caching=1500", "--live-caching=1500", "--http-reconnect", "--no-stats")
+        arrayListOf("--network-caching=1500", "--live-caching=1500", "--http-reconnect", "--stats")
     )
     val player = MediaPlayer(libVlc)
 
@@ -31,6 +31,21 @@ class VlcEngine(context: Context) {
         media.release()
         player.play()
     }
+
+    /// Compteurs de lecture (son décodé, images affichées) pour repérer un son coupé
+    fun stats(): Pair<Int, Int>? = runCatching {
+        val media = player.media ?: return null
+        val s = media.stats
+        media.release()
+        s?.let { it.decodedAudio to it.displayedPictures }
+    }.getOrNull()
+
+    /// Piste son désactivée après un changement dans le flux : on remet la première disponible
+    fun restoreAudioTrack(): Boolean = runCatching {
+        if (player.audioTrack != -1) return false
+        val track = player.audioTracks?.firstOrNull { it.id != -1 } ?: return false
+        player.setAudioTrack(track.id)
+    }.getOrDefault(false)
 
     fun release() {
         runCatching {

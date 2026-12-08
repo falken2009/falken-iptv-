@@ -11,3 +11,4 @@ Chaînes : si le son se coupe alors que l'image continue, reconnexion automatiqu
 Chaînes en direct : lues directement avec VLC (option dans Réglages)
 Replay et guide : lecture plus souple des programmes du fournisseur ; si un jour n'a pas de programmes, créneaux d'une heure pour revoir quand même
 Guide et replay : si le fournisseur ne donne plus les programmes chaîne par chaîne, l'appli charge son guide complet (XMLTV), ou à défaut le guide public français xmltvfr.fr
+VLC : si le son se coupe sur une chaîne (M6…), la piste son est remise ou la chaîne relancée automatiquement

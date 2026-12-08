@@ -437,10 +437,35 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         engine.play(current.url, current.startAt)
 
         // Démarrage qui n'aboutit pas, ou direct figé : nouvel essai toutes les 8 secondes
+        var lastAudio = -1
+        var lastPictures = -1
+        var mute = 0
+        var tick = 0
         while (true) {
             delay(1_000)
-            if (error != null || vlcPaused) { waited = 0; continue }
-            if (engine.player.isPlaying) { waited = 0; continue }
+            if (error != null || vlcPaused) { waited = 0; mute = 0; continue }
+            if (engine.player.isPlaying) {
+                waited = 0
+                // Son coupé (M6…) : la piste son disparaît ou plus aucun son n'est décodé alors que l'image avance
+                if (latest.live && ++tick % 2 == 0) {
+                    if (engine.restoreAudioTrack()) { show("🔊 Son rétabli"); mute = 0; continue }
+                    val s = engine.stats()
+                    if (s != null) {
+                        val (audio, pictures) = s
+                        val imageMoves = lastPictures >= 0 && pictures != lastPictures
+                        val soundStuck = lastAudio > 0 && audio == lastAudio
+                        mute = if (imageMoves && soundStuck) mute + 2 else 0
+                        lastAudio = audio
+                        lastPictures = pictures
+                        if (mute >= 4) {
+                            mute = 0; lastAudio = -1; lastPictures = -1
+                            show("🔊 Son perdu : reconnexion…")
+                            engine.play(latest.url)
+                        }
+                    }
+                }
+                continue
+            }
             waited++
             if (waited >= 12) retry()
         }
