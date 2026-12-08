@@ -1,10 +1,13 @@
 package com.king365.fire
 
 import android.util.Xml
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
 import java.io.InputStream
@@ -58,28 +61,40 @@ object XmlTv {
         return byId[key] ?: emptyList()
     }
 
-    private suspend fun ensure() = lock.withLock {
-        if (System.currentTimeMillis() - loadedAt < REFRESH_MS && byId.isNotEmpty()) return@withLock
+    /// Le téléchargement tourne à part : quitter le guide ou faire défiler ne l'interrompt plus
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Deferred<Unit>? = null
+
+    private suspend fun ensure() {
+        if (System.currentTimeMillis() - loadedAt < REFRESH_MS) return
+        val running = lock.withLock {
+            if (System.currentTimeMillis() - loadedAt < REFRESH_MS) return
+            job?.takeIf { it.isActive } ?: scope.async { download() }.also { job = it }
+        }
+        running.await()
+    }
+
+    private fun download() {
         val channels = Session.liveChannels
-        if (channels.isEmpty()) return@withLock
+        if (channels.isEmpty()) return
         val wantedIds = channels.mapNotNull { it.epgId }.toHashSet()
         val wantedNames = channels.map { simplify(it.name) }.filter { it.isNotEmpty() }.toHashSet()
-        val sources = listOfNotNull(Session.api?.xmltvUrl(), PUBLIC_FR)
-        for (source in sources) {
-            status = "Chargement du guide complet…"
-            val result = runCatching { withContext(Dispatchers.IO) { load(source, wantedIds, wantedNames) } }
-            val (programmes, names) = result.getOrNull() ?: (emptyMap<String, List<Programme>>() to emptyMap())
+        val sources = listOfNotNull(Session.api?.xmltvUrl()?.let { "fournisseur" to it }, "xmltvfr.fr" to PUBLIC_FR)
+        val failures = ArrayList<String>()
+        for ((label, source) in sources) {
+            status = "Chargement du guide complet ($label)…"
+            val result = runCatching { load(source, wantedIds, wantedNames) }
+            val programmes = result.getOrNull()?.first.orEmpty()
             if (programmes.isNotEmpty()) {
                 byId = programmes
-                byName = names
+                byName = result.getOrNull()?.second.orEmpty()
                 loadedAt = System.currentTimeMillis()
-                status = "Guide complet : ${programmes.size} chaînes (" +
-                    (if (source == PUBLIC_FR) "xmltvfr.fr" else "fournisseur") + ")"
-                return@withLock
+                status = "Guide complet : ${programmes.size} chaînes ($label)"
+                return
             }
-            status = "Guide complet indisponible (" + (if (source == PUBLIC_FR) "xmltvfr.fr" else "fournisseur") + ") : " +
-                (result.exceptionOrNull()?.let { friendlyMessage(it) } ?: "aucune chaîne reconnue")
+            failures += "$label : " + (result.exceptionOrNull()?.let { friendlyMessage(it) } ?: "aucune chaîne reconnue")
         }
+        status = "Guide complet indisponible · " + failures.joinToString(" · ")
         loadedAt = System.currentTimeMillis() - REFRESH_MS + 10 * 60_000 // nouvel essai dans 10 min
     }
 
