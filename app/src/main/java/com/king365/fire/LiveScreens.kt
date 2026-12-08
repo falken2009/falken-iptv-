@@ -274,6 +274,7 @@ fun ReplayScreen(nav: Navigator) {
         launch { delay(150); runCatching { dayFocus.requestFocus() } }
         loadingProgrammes = true
         programmes = runCatching { Session.api?.archive(ch.id) ?: emptyList() }.getOrDefault(emptyList())
+            .ifEmpty { runCatching { XmlTv.forChannel(ch) }.getOrDefault(emptyList()) }
         loadingProgrammes = false
     }
 

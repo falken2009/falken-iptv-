@@ -32,7 +32,9 @@ data class LiveChannel(
     val hasArchive: Boolean,
     val archiveDays: Int,
     /// Lien direct (playlists M3U) ; null avec Xtream
-    val url: String? = null
+    val url: String? = null,
+    /// Identifiant du guide XMLTV (epg_channel_id / tvg-id)
+    val epgId: String? = null
 )
 
 data class Movie(
@@ -353,9 +355,13 @@ class XtreamApi(server: String, val username: String, val password: String) {
             icon = o.str("stream_icon"),
             categoryId = o.str("category_id"),
             hasArchive = o.str("tv_archive") == "1",
-            archiveDays = o.str("tv_archive_duration")?.toIntOrNull() ?: 0
+            archiveDays = o.str("tv_archive_duration")?.toIntOrNull() ?: 0,
+            epgId = o.str("epg_channel_id")
         )
     }
+
+    /// Guide complet au format XMLTV (souvent encore rempli quand get_short_epg renvoie [])
+    fun xmltvUrl() = "$host/xmltv.php?username=${enc(username)}&password=${enc(password)}"
 
     fun liveUrl(channel: LiveChannel) = "$host/live/${enc(username)}/${enc(password)}/${channel.id}.ts"
 

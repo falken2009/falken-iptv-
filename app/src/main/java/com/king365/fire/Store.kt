@@ -642,7 +642,7 @@ object Epg {
     /// Dernier résultat du fournisseur (affiché en bas du guide pour comprendre les cases vides)
     var debug by androidx.compose.runtime.mutableStateOf("")
 
-    fun clear() = cache.clear()
+    fun clear() { cache.clear(); XmlTv.clear() }
 
     /// Le guide demande une chaîne par ligne : beaucoup de fournisseurs refusent trop de demandes à la fois
     private val gate = kotlinx.coroutines.sync.Semaphore(3)
@@ -653,13 +653,20 @@ object Epg {
         val list = gate.withPermit {
             var result = emptyList<Programme>()
             for (attempt in 0..2) {
-                result = runCatching { Session.api?.shortEpg(streamId) ?: emptyList() }
+                val answer = runCatching { Session.api?.shortEpg(streamId) ?: emptyList() }
                     .onFailure { debug = "Chaîne $streamId : erreur " + (it.message ?: it.javaClass.simpleName).take(120) }
-                    .getOrDefault(emptyList())
-                if (result.isNotEmpty()) break
+                result = answer.getOrDefault(emptyList())
+                // Réponse vide mais valide (« [] ») : inutile d'insister
+                if (result.isNotEmpty() || answer.isSuccess) break
                 kotlinx.coroutines.delay(600L * (attempt + 1))
             }
             result
+        }.ifEmpty {
+            // Le fournisseur répond « [] » chaîne par chaîne : on passe par le guide complet (XMLTV)
+            val channel = Session.liveChannels.firstOrNull { it.id == streamId }
+            val fromXml = channel?.let { runCatching { XmlTv.forChannel(it) }.getOrDefault(emptyList()) } ?: emptyList()
+            debug = XmlTv.status + if (channel != null) " · ${channel.name} : ${fromXml.size} programme(s)" else ""
+            fromXml
         }
         if (list.isNotEmpty()) cache[streamId] = System.currentTimeMillis() to list
         return list

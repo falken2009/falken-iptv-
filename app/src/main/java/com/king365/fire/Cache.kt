@@ -54,11 +54,11 @@ object CatalogCache {
 
     private fun chaineVers(c: LiveChannel) = JSONObject()
         .put("i", c.id).put("n", c.name).put("l", c.icon).put("c", c.categoryId)
-        .put("a", c.hasArchive).put("d", c.archiveDays).put("u", c.url)
+        .put("a", c.hasArchive).put("d", c.archiveDays).put("u", c.url).put("g", c.epgId)
 
     private fun chaineDe(o: JSONObject) = LiveChannel(
         o.optString("i"), o.optString("n"), o.texte("l"), o.texte("c"),
-        o.optBoolean("a"), o.optInt("d"), o.texte("u")
+        o.optBoolean("a"), o.optInt("d"), o.texte("u"), o.texte("g")
     )
 
     private fun filmVers(m: Movie) = JSONObject()

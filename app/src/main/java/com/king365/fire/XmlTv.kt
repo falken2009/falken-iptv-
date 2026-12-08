@@ -1,0 +1,212 @@
+package com.king365.fire
+
+import android.util.Xml
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.xmlpull.v1.XmlPullParser
+import java.io.BufferedInputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.Normalizer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.zip.GZIPInputStream
+
+/**
+ * Guide de secours au format XMLTV.
+ * Utilisé quand le fournisseur répond « [] » aux demandes de programmes par chaîne :
+ * 1) le guide complet du fournisseur (xmltv.php), 2) sinon le guide public français xmltvfr.fr.
+ * Le fichier est lu au fil de l'eau et seules les chaînes de l'abonnement sont gardées.
+ */
+object XmlTv {
+    private const val PUBLIC_FR = "https://xmltvfr.fr/xmltv/xmltv.xml.gz"
+    private const val REFRESH_MS = 6 * 3_600_000L
+
+    private val lock = Mutex()
+    private var loadedAt = 0L
+    /// Programmes par identifiant de chaîne XMLTV
+    private var byId: Map<String, List<Programme>> = emptyMap()
+    /// Nom simplifié → identifiant XMLTV
+    private var byName: Map<String, String> = emptyMap()
+    var status = ""
+        private set
+
+    fun clear() { loadedAt = 0L }
+
+    /// « TF1 HD », « FR: TF1 FHD », « TF1.fr » → « tf1 »
+    fun simplify(name: String): String {
+        var n = Normalizer.normalize(name.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}+"), "")
+        n = n.replace(Regex("^\\s*\\|?[a-z]{2,3}\\s*[:|\\-]\\s*"), "")   // « FR: », « FR | »
+            .replace(Regex("\\.(fr|be|ch|ca|uk|com)$"), "")
+            .replace(Regex("\\b(fhd|uhd|hd|sd|4k|hevc|h265|h264|1080p?|720p?|backup|direct|live)\\b"), " ")
+            .replace("+", "plus")
+            .replace(Regex("[^a-z0-9]"), "")
+        return n
+    }
+
+    /// Programmes d'une chaîne (charge le guide si besoin)
+    suspend fun forChannel(channel: LiveChannel): List<Programme> {
+        ensure()
+        channel.epgId?.let { id -> byId[id]?.let { return it } }
+        val key = byName[simplify(channel.name)] ?: return emptyList()
+        return byId[key] ?: emptyList()
+    }
+
+    private suspend fun ensure() = lock.withLock {
+        if (System.currentTimeMillis() - loadedAt < REFRESH_MS && byId.isNotEmpty()) return@withLock
+        val channels = Session.liveChannels
+        if (channels.isEmpty()) return@withLock
+        val wantedIds = channels.mapNotNull { it.epgId }.toHashSet()
+        val wantedNames = channels.map { simplify(it.name) }.filter { it.isNotEmpty() }.toHashSet()
+        val sources = listOfNotNull(Session.api?.xmltvUrl(), PUBLIC_FR)
+        for (source in sources) {
+            status = "Chargement du guide complet…"
+            val result = runCatching { withContext(Dispatchers.IO) { load(source, wantedIds, wantedNames) } }
+            val (programmes, names) = result.getOrNull() ?: (emptyMap<String, List<Programme>>() to emptyMap())
+            if (programmes.isNotEmpty()) {
+                byId = programmes
+                byName = names
+                loadedAt = System.currentTimeMillis()
+                status = "Guide complet : ${programmes.size} chaînes (" +
+                    (if (source == PUBLIC_FR) "xmltvfr.fr" else "fournisseur") + ")"
+                return@withLock
+            }
+            status = "Guide complet indisponible (" + (if (source == PUBLIC_FR) "xmltvfr.fr" else "fournisseur") + ") : " +
+                (result.exceptionOrNull()?.let { friendlyMessage(it) } ?: "aucune chaîne reconnue")
+        }
+        loadedAt = System.currentTimeMillis() - REFRESH_MS + 10 * 60_000 // nouvel essai dans 10 min
+    }
+
+    private fun open(start: String): Pair<HttpURLConnection, InputStream> {
+        var url = URL(start)
+        repeat(6) {
+            val conn = url.openConnection() as HttpURLConnection
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 60_000
+            conn.setRequestProperty("User-Agent", Http.userAgent)
+            conn.setRequestProperty("Accept-Encoding", "gzip")
+            val code = conn.responseCode
+            if (code in 300..399) {
+                url = URL(url, conn.getHeaderField("Location") ?: throw HttpException(code))
+                conn.disconnect()
+                return@repeat
+            }
+            if (code !in 200..299) { conn.disconnect(); throw HttpException(code) }
+            val raw = BufferedInputStream(conn.inputStream, 64 * 1024)
+            // Fichier compressé (.gz) ou réponse gzip : on le reconnaît à ses deux premiers octets
+            raw.mark(2)
+            val gz = raw.read() == 0x1f && raw.read() == 0x8b
+            raw.reset()
+            return conn to (if (gz) GZIPInputStream(raw, 64 * 1024) else raw)
+        }
+        throw java.io.IOException("Trop de redirections.")
+    }
+
+    private fun load(
+        source: String,
+        wantedIds: Set<String>,
+        wantedNames: Set<String>
+    ): Pair<Map<String, List<Programme>>, Map<String, String>> {
+        val (conn, input) = open(source)
+        val now = System.currentTimeMillis()
+        val from = now - 15L * 86_400_000
+        val to = now + 3L * 86_400_000
+        val keepIds = HashSet<String>()
+        val names = HashMap<String, String>()
+        val result = HashMap<String, MutableList<Programme>>()
+        val stamp = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
+        val stampNoZone = SimpleDateFormat("yyyyMMddHHmmss", Locale.US)
+        try {
+            input.use { stream ->
+                val p = Xml.newPullParser()
+                p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+                p.setInput(stream, null)
+                var event = p.eventType
+                while (event != XmlPullParser.END_DOCUMENT) {
+                    if (event == XmlPullParser.START_TAG) {
+                        when (p.name) {
+                            "channel" -> {
+                                val id = p.getAttributeValue(null, "id") ?: ""
+                                var keep = id in wantedIds || simplify(id) in wantedNames
+                                if (keep) names.putIfAbsent(simplify(id), id)
+                                // Lit les noms affichés de la chaîne
+                                val depth = p.depth
+                                while (!(p.next() == XmlPullParser.END_TAG && p.depth == depth)) {
+                                    if (p.eventType == XmlPullParser.START_TAG && p.name == "display-name") {
+                                        val n = simplify(p.nextText())
+                                        if (n in wantedNames) { keep = true; names.putIfAbsent(n, id) }
+                                    }
+                                }
+                                if (keep) keepIds.add(id)
+                            }
+                            "programme" -> {
+                                val id = p.getAttributeValue(null, "channel") ?: ""
+                                if (id !in keepIds) { skip(p); event = p.next(); continue }
+                                val startText = p.getAttributeValue(null, "start") ?: ""
+                                val stopText = p.getAttributeValue(null, "stop") ?: ""
+                                val start = parse(startText, stamp, stampNoZone)
+                                val stop = parse(stopText, stamp, stampNoZone)
+                                if (start == null || stop == null || stop < from || start > to) {
+                                    skip(p); event = p.next(); continue
+                                }
+                                var title = "Programme"
+                                var desc: String? = null
+                                val depth = p.depth
+                                while (!(p.next() == XmlPullParser.END_TAG && p.depth == depth)) {
+                                    if (p.eventType != XmlPullParser.START_TAG) continue
+                                    when (p.name) {
+                                        "title" -> title = p.nextText().ifBlank { title }
+                                        "desc" -> desc = p.nextText().ifBlank { null }
+                                        else -> skip(p)
+                                    }
+                                }
+                                result.getOrPut(id) { ArrayList() }.add(
+                                    Programme(
+                                        title = title, desc = desc, start = start, stop = stop,
+                                        serverStart = serverTime(startText, start), hasArchive = start < now
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    event = p.next()
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+        return result.mapValues { (_, list) -> list.sortedBy { it.start } } to names
+    }
+
+    private fun skip(p: XmlPullParser) {
+        var depth = 1
+        while (depth > 0) {
+            when (p.next()) {
+                XmlPullParser.START_TAG -> depth++
+                XmlPullParser.END_TAG -> depth--
+                XmlPullParser.END_DOCUMENT -> return
+            }
+        }
+    }
+
+    private fun parse(text: String, withZone: SimpleDateFormat, noZone: SimpleDateFormat): Long? {
+        val t = text.trim()
+        return runCatching { withZone.parse(t)?.time }.getOrNull()
+            ?: runCatching { noZone.parse(t.take(14))?.time }.getOrNull()
+    }
+
+    /// Heure « du serveur » pour le lien de replay : celle écrite dans le guide (son fuseau, souvent +0100)
+    private fun serverTime(text: String, millis: Long): String {
+        val zone = Regex("([+-])(\\d{2})(\\d{2})\\s*$").find(text.trim())?.let {
+            TimeZone.getTimeZone("GMT${it.groupValues[1]}${it.groupValues[2]}:${it.groupValues[3]}")
+        } ?: TimeZone.getDefault()
+        return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { timeZone = zone }.format(Date(millis))
+    }
+}
