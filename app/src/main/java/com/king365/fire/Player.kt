@@ -805,6 +805,8 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                             }
                             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
                                 if (!current.live) engine?.player?.let { it.time = it.time + 30_000; show("▶▶ 30 s") }
+                                // Direct : droite relance la chaîne (son coupé, image figée)
+                                else engine?.let { show("🔄 Chaîne relancée"); it.play(current.url) }
                                 true
                             }
                             KeyEvent.KEYCODE_MENU -> { cycleSleep(); true }

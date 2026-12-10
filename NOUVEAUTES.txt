@@ -14,3 +14,4 @@ Guide et replay : si le fournisseur ne donne plus les programmes chaîne par cha
 VLC : si le son se coupe sur une chaîne (M6…), la piste son est remise ou la chaîne relancée automatiquement
 Replay : les jours sans programme affichent les heures (« programme inconnu ») avec une explication ; le guide est gardé chaque jour pour retrouver le nom des émissions passées
 Son : sortie audio OpenSL ES pour VLC et meilleure détection du son coupé (M6)
+Direct (VLC) : touche droite pour relancer la chaîne d'un coup si le son se coupe
