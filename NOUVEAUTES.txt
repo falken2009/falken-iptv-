@@ -13,3 +13,4 @@ Replay et guide : lecture plus souple des programmes du fournisseur ; si un jour
 Guide et replay : si le fournisseur ne donne plus les programmes chaîne par chaîne, l'appli charge son guide complet (XMLTV), ou à défaut le guide public français xmltvfr.fr
 VLC : si le son se coupe sur une chaîne (M6…), la piste son est remise ou la chaîne relancée automatiquement
 Replay : les jours sans programme affichent les heures (« programme inconnu ») avec une explication ; le guide est gardé chaque jour pour retrouver le nom des émissions passées
+Son : sortie audio OpenSL ES pour VLC et meilleure détection du son coupé (M6)

@@ -16,7 +16,9 @@ import org.videolan.libvlc.util.VLCVideoLayout
 class VlcEngine(context: Context) {
     private val libVlc = LibVLC(
         context.applicationContext,
-        arrayListOf("--network-caching=1500", "--live-caching=1500", "--http-reconnect", "--stats")
+        arrayListOf("--network-caching=1500", "--live-caching=1500", "--http-reconnect", "--stats",
+            // Sortie son OpenSL ES : se remet mieux que AudioTrack quand le format du son change (M6…)
+            "--aout=opensles", "--no-spdif")
     )
     val player = MediaPlayer(libVlc)
 
@@ -37,7 +39,8 @@ class VlcEngine(context: Context) {
         val media = player.media ?: return null
         val s = media.stats
         media.release()
-        s?.let { it.decodedAudio to it.displayedPictures }
+        // Tampons son réellement joués (decodedAudio peut avancer alors que plus rien ne sort)
+        s?.let { it.playedAbuffers to it.displayedPictures }
     }.getOrNull()
 
     /// Piste son désactivée après un changement dans le flux : on remet la première disponible

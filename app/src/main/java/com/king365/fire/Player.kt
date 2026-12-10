@@ -399,6 +399,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             "(vérifie dans Réglages → Tester la connexion)."
         var everPlayed = false
         var waited = 0
+        var audioChanged = false
 
         fun retry() {
             val now = latest
@@ -423,6 +424,9 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                     error = null
                 }
                 MediaPlayer.Event.EncounteredError -> retry()
+                // La chaîne change de piste son en cours de route : on remet une piste si elle a disparu
+                MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected ->
+                    if (ev.esChangedType == org.videolan.libvlc.interfaces.IMedia.Track.Type.Audio) audioChanged = true
                 MediaPlayer.Event.EndReached -> {
                     val now = latest
                     when {
@@ -447,6 +451,10 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             if (engine.player.isPlaying) {
                 waited = 0
                 // Son coupé (M6…) : la piste son disparaît ou plus aucun son n'est décodé alors que l'image avance
+                if (audioChanged) {
+                    audioChanged = false
+                    if (engine.restoreAudioTrack()) { show("🔊 Son rétabli"); mute = 0; continue }
+                }
                 if (latest.live && ++tick % 2 == 0) {
                     if (engine.restoreAudioTrack()) { show("🔊 Son rétabli"); mute = 0; continue }
                     val s = engine.stats()
