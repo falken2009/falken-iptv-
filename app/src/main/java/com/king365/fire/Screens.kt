@@ -358,8 +358,8 @@ fun HomeScreen(nav: Navigator) {
                 fontWeight = FontWeight.Bold
             )
         }
-        // Décembre : flocons qui tombent sur l'accueil
-        if (Neige.active) SnowFall(Modifier.fillMaxSize())
+        // Fêtes : neige (décembre), cœurs (février), pétales (Pâques), chauves-souris (octobre)
+        FeteFall(Modifier.fillMaxSize())
     }
 }
 

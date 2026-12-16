@@ -16,3 +16,4 @@ Replay : les jours sans programme affichent les heures (« programme inconnu »)
 Son : sortie audio OpenSL ES pour VLC et meilleure détection du son coupé (M6)
 Direct (VLC) : touche droite pour relancer la chaîne d'un coup si le son se coupe
 Noël : neige qui coule sur les tuiles de l'accueil et flocons qui tombent, jusqu'au 31 décembre
+Fêtes : décor Saint-Valentin (février), Pâques (mois de Pâques) et Halloween (octobre) sur l'accueil, en plus de la neige de décembre

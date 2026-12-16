@@ -296,7 +296,7 @@ fun BigTile(title: String, size: Dp, modifier: Modifier = Modifier, onClick: () 
         frame = Color.Black,
         focusedScale = 1.08f
     ) {
-        if (Neige.active) SnowCap(title.hashCode(), 0.30f, Modifier.fillMaxSize())
+        FeteDeco(title.hashCode(), small = false, modifier = Modifier.fillMaxSize())
         Column(
             Modifier.fillMaxSize().padding(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -325,7 +325,7 @@ fun SmallTile(title: String, emoji: String, size: Dp, onClick: () -> Unit) {
         frame = Color.Black,
         focusedScale = 1.1f
     ) {
-        if (Neige.active) SnowCap(title.hashCode(), 0.22f, Modifier.fillMaxSize())
+        FeteDeco(title.hashCode(), small = true, modifier = Modifier.fillMaxSize())
         Column(
             Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
