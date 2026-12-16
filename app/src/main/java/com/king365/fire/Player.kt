@@ -455,19 +455,19 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                     audioChanged = false
                     if (engine.restoreAudioTrack()) { show("🔊 Son rétabli"); mute = 0; continue }
                 }
-                if (latest.live && ++tick % 2 == 0) {
+                if (latest.live) {
                     if (engine.restoreAudioTrack()) { show("🔊 Son rétabli"); mute = 0; continue }
                     val s = engine.stats()
                     if (s != null) {
                         val (audio, pictures) = s
                         val imageMoves = lastPictures >= 0 && pictures != lastPictures
                         val soundStuck = lastAudio > 0 && audio == lastAudio
-                        mute = if (imageMoves && soundStuck) mute + 2 else 0
+                        mute = if (imageMoves && soundStuck) mute + 1 else 0
                         lastAudio = audio
                         lastPictures = pictures
-                        if (mute >= 4) {
+                        if (mute >= 1) {
                             mute = 0; lastAudio = -1; lastPictures = -1
-                            show("🔊 Son perdu : reconnexion…")
+                            show("🔊 Son rétabli")
                             engine.play(latest.url)
                         }
                     }
@@ -600,7 +600,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                 if (audioAlive && lastAudio >= 0) hadAudio = true
                 lastAudio = audio
                 mute = if (hadAudio && !still && !audioAlive) mute + 2 else 0
-                if (mute >= 4) {
+                if (mute >= 2) {
                     mute = 0; hadAudio = false; lastAudio = -1
                     show("🔊 Son perdu : reconnexion…")
                     if (retries >= 2) switchToVlc() else reconnect()
