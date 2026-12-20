@@ -280,6 +280,8 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
     var countdown by remember { mutableIntStateOf(10) }
     var sleepEnd by remember { mutableStateOf<Long?>(null) }
     var banner by remember { mutableStateOf<String?>(null) }
+    /// Petite ligne de diagnostic en haut à droite (débit, autres qualités, version)
+    var diag by remember { mutableStateOf("") }
     // Barre d'infos de la chaîne (en bas) : visible avec le menu de la vidéo
     var controlsVisible by remember { mutableStateOf(false) }
     var infoFlash by remember { mutableStateOf(false) }
@@ -491,14 +493,20 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                     }
                 }
                 // Écran « chaîne momentanément indisponible » du fournisseur : une image fixe en boucle,
-                // donc un débit minuscule (une vraie chaîne envoie bien plus de 40 Ko/s). Au bout de 15 s → autre qualité.
+                // donc un débit minuscule (une vraie chaîne envoie bien plus de 40 Ko/s). Au bout de 5 s → autre qualité.
                 if (latest.live) {
                     val bytes = engine.readBytes()
                     if (bytes != null && lastBytes >= 0 && bytes >= lastBytes) {
-                        lowRate = if (bytes - lastBytes < 40_000) lowRate + 1 else 0
+                        val rate = bytes - lastBytes
+                        lowRate = if (rate < 40_000) lowRate + 1 else 0
+                        val others = Session.liveChannels.firstOrNull { it.id == latest.streamId }?.let { me ->
+                            val key = XmlTv.simplify(me.name)
+                            Session.liveChannels.count { it.id != me.id && XmlTv.simplify(it.name) == key }
+                        } ?: 0
+                        diag = "VLC · ${rate / 1000} Ko/s · $others autre(s) qualité(s) · v${BuildConfig.VERSION_CODE}"
                     }
                     lastBytes = bytes ?: -1
-                    if (lowRate >= 15) {
+                    if (lowRate >= 5) {
                         lowRate = 0; lastBytes = -1
                         val now = latest
                         now.streamId?.let { qualityTried.add(it) }
@@ -948,6 +956,14 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        if (current.live && useVlc && diag.isNotEmpty()) {
+            Text(
+                diag, fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f),
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
+                    .background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
 
         banner?.let {
             Text(
