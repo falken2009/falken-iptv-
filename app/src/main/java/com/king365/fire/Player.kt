@@ -470,6 +470,8 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         val reconnects = ArrayList<Long>()
         var frozenPictures = -1
         var frozenFor = 0
+        var lastBytes = -1L
+        var lowRate = 0
         while (true) {
             delay(1_000)
             if (error != null || vlcPaused) { waited = 0; mute = 0; continue }
@@ -486,6 +488,30 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                         frozenFor = 0; frozenPictures = -1; stableSince = 0L
                         retry()
                         continue
+                    }
+                }
+                // Écran « chaîne momentanément indisponible » du fournisseur : une image fixe en boucle,
+                // donc un débit minuscule (une vraie chaîne envoie bien plus de 40 Ko/s). Au bout de 15 s → autre qualité.
+                if (latest.live) {
+                    val bytes = engine.readBytes()
+                    if (bytes != null && lastBytes >= 0 && bytes >= lastBytes) {
+                        lowRate = if (bytes - lastBytes < 40_000) lowRate + 1 else 0
+                    }
+                    lastBytes = bytes ?: -1
+                    if (lowRate >= 15) {
+                        lowRate = 0; lastBytes = -1
+                        val now = latest
+                        now.streamId?.let { qualityTried.add(it) }
+                        val other = qualityAlternative(now, qualityTried)
+                        if (other != null) {
+                            other.streamId?.let { qualityTried.add(it) }
+                            engine.player.stop()
+                            show("${qualityLabel(now.title)} indisponible : passage en ${qualityLabel(other.title)}")
+                            play(other)
+                            return@LaunchedEffect
+                        } else {
+                            show("Chaîne indisponible chez le fournisseur, aucune autre qualité trouvée")
+                        }
                     }
                 }
                 // Son coupé (M6…) : la piste son disparaît ou plus aucun son n'est décodé alors que l'image avance
@@ -860,14 +886,17 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                                 // Direct : droite relance la chaîne (son coupé, image figée)
                                 else engine?.let {
                                     val t = System.currentTimeMillis()
-                                    val other = if (t - lastRightPress < 5_000) qualityAlternative(current, qualityTried + listOfNotNull(current.streamId)) else null
+                                    val second = t - lastRightPress < 5_000
                                     lastRightPress = t
+                                    val other = if (second) qualityAlternative(current, qualityTried + listOfNotNull(current.streamId)) else null
                                     if (other != null) {
                                         current.streamId?.let { id -> qualityTried.add(id) }
                                         other.streamId?.let { id -> qualityTried.add(id) }
                                         it.player.stop()
                                         show("Passage en ${qualityLabel(other.title)}")
                                         play(other)
+                                    } else if (second) {
+                                        show("Aucune autre qualité trouvée pour cette chaîne")
                                     } else {
                                         show("🔄 Chaîne relancée · appuie encore sur ▶ pour une autre qualité")
                                         it.player.stop(); it.play(current.url)

@@ -21,3 +21,4 @@ Son : reconnexion immédiate dès que le son se coupe (environ 1 seconde)
 Son coupé : relances automatiques espacées (au moins 45 s, 3 max en 10 min) pour ne plus dépasser la limite de connexions du fournisseur
 Chaînes : si une chaîne ne marche pas en HD, l'appli lance toute seule la même en FHD, SD ou H265
 Chaînes : une chaîne figée ou qui coupe sans cesse passe d'elle-même dans une autre qualité ; deux appuis sur ▶ changent de qualité à la main
+Chaînes : l'écran « chaîne momentanément indisponible » du fournisseur est reconnu, l'appli passe toute seule à une autre qualité

@@ -43,6 +43,14 @@ class VlcEngine(context: Context) {
         s?.let { it.playedAbuffers to it.displayedPictures }
     }.getOrNull()
 
+    /// Octets reçus depuis le début de la lecture (pour mesurer le débit)
+    fun readBytes(): Long? = runCatching {
+        val media = player.media ?: return null
+        val s = media.stats
+        media.release()
+        s?.readBytes?.toLong()
+    }.getOrNull()
+
     /// Piste son désactivée après un changement dans le flux : on remet la première disponible
     fun restoreAudioTrack(): Boolean = runCatching {
         if (player.audioTrack != -1) return false
