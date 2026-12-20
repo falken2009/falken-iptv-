@@ -97,6 +97,17 @@ object VlcMemory {
 /// Écran VLC qui reçoit les touches de la télécommande
 class VlcView(context: Context) : FrameLayout(context) {
     val layout = VLCVideoLayout(context)
+
+    /// Image affichée, réduite (VLC est branché sur une TextureView pour pouvoir la lire)
+    fun frame(w: Int = 32, h: Int = 18): android.graphics.Bitmap? {
+        fun find(v: android.view.View): android.view.TextureView? = when (v) {
+            is android.view.TextureView -> v
+            is android.view.ViewGroup -> (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) }
+            else -> null
+        }
+        val t = find(layout) ?: return null
+        return if (t.isAvailable) runCatching { t.getBitmap(w, h) }.getOrNull() else null
+    }
     var onKey: ((Int) -> Boolean)? = null
 
     init {

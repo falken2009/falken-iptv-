@@ -295,6 +295,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
     var vlcPaused by remember { mutableStateOf(false) }
     var vlcRetries by remember { mutableIntStateOf(0) }
     val vlcHolder = remember { arrayOfNulls<VlcEngine>(1) }
+    val vlcViewHolder = remember { arrayOfNulls<VlcView>(1) }
     fun vlc(): VlcEngine = vlcHolder[0] ?: VlcEngine(context).also { vlcHolder[0] = it }
     // Permet à Alexa et aux touches lecture/pause de la télécommande de piloter la vidéo
     val remote = remember { ZapAwarePlayer(player) }
@@ -474,6 +475,8 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         var frozenFor = 0
         var lastBytes = -1L
         var lowRate = 0
+        var lastFrame: IntArray? = null
+        var placeholder = 0
         while (true) {
             delay(1_000)
             if (error != null || vlcPaused) { waited = 0; mute = 0; continue }
@@ -506,6 +509,30 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                         diag = "VLC · ${rate / 1000} Ko/s · $others autre(s) qualité(s) · v${BuildConfig.VERSION_CODE}"
                     }
                     lastBytes = bytes ?: -1
+                    // Écran fixe à dominante bleue (celui du fournisseur) : image quasi immobile et surtout bleue
+                    vlcViewHolder[0]?.frame()?.let { bmp ->
+                        val px = IntArray(bmp.width * bmp.height)
+                        bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+                        bmp.recycle()
+                        var blue = 0
+                        var diff = 0L
+                        val prev = lastFrame
+                        for (i in px.indices) {
+                            val c = px[i]
+                            val r = (c shr 16) and 255
+                            val g = (c shr 8) and 255
+                            val b = c and 255
+                            if (b > 120 && b > r + 50 && b > g + 50) blue++
+                            if (prev != null && prev.size == px.size) {
+                                val q = prev[i]
+                                diff += kotlin.math.abs(r - ((q shr 16) and 255)) + kotlin.math.abs(g - ((q shr 8) and 255)) + kotlin.math.abs(b - (q and 255))
+                            }
+                        }
+                        val still = prev != null && prev.size == px.size && diff / (px.size * 3) < 4
+                        lastFrame = px
+                        placeholder = if (still && blue > px.size * 0.35) placeholder + 1 else 0
+                    }
+                    if (placeholder >= 4) { lowRate = 5; placeholder = 0; lastFrame = null }
                     if (lowRate >= 5) {
                         lowRate = 0; lastBytes = -1
                         val now = latest
@@ -862,7 +889,8 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             AndroidView(
                 factory = { ctx ->
                     VlcView(ctx).also { view ->
-                        vlc().player.attachViews(view.layout, null, false, false)
+                        vlc().player.attachViews(view.layout, null, false, true)
+                        vlcViewHolder[0] = view
                         view.post { view.requestFocus() }
                     }
                 },
