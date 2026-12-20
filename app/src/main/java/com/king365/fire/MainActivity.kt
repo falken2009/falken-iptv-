@@ -23,6 +23,18 @@ import androidx.compose.ui.graphics.Color
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Fermeture brutale : on garde la cause pour l'afficher au prochain lancement
+        val crashFile = java.io.File(filesDir, "dernier-plantage.txt")
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching { crashFile.writeText(android.util.Log.getStackTraceString(e).take(4000)) }
+            previous?.uncaughtException(t, e)
+        }
+        if (crashFile.exists()) {
+            val first = runCatching { crashFile.readLines().take(2).joinToString(" ") }.getOrDefault("")
+            android.widget.Toast.makeText(this, "L'appli s'est fermée la dernière fois : $first".take(300), android.widget.Toast.LENGTH_LONG).show()
+            crashFile.renameTo(java.io.File(filesDir, "plantage-precedent.txt"))
+        }
         Prefs.init(this)
         Lang.init(this)
         Sauvegarde.restoreIfEmpty()

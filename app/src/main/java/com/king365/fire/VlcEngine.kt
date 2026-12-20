@@ -22,20 +22,46 @@ class VlcEngine(context: Context) {
     )
     val player = MediaPlayer(libVlc)
 
+    /// Arrêter / lancer un flux peut bloquer plusieurs secondes (réseau) : on le fait hors de l'écran,
+    /// sinon l'image se fige, le zapping traîne et Android finit par fermer l'appli
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile var busy = false
+        private set
+    @Volatile private var released = false
+    @Volatile private var generation = 0
+
     fun play(url: String, startAtMs: Long? = null) {
-        player.stop()
-        val media = Media(libVlc, Uri.parse(url))
-        media.setHWDecoderEnabled(true, false)
-        media.addOption(":http-user-agent=${Http.userAgent}")
-        media.addOption(":http-reconnect")
-        startAtMs?.let { media.addOption(":start-time=${it / 1000}") }
-        player.media = media
-        media.release()
-        player.play()
+        val gen = ++generation
+        busy = true
+        worker.execute {
+            // Zapping rapide : seul le dernier choix est lancé
+            if (released || gen != generation) { busy = false; return@execute }
+            runCatching {
+                player.stop()
+                val media = Media(libVlc, Uri.parse(url))
+                media.setHWDecoderEnabled(true, false)
+                media.addOption(":http-user-agent=${Http.userAgent}")
+                media.addOption(":http-reconnect")
+                startAtMs?.let { media.addOption(":start-time=${it / 1000}") }
+                player.media = media
+                media.release()
+                player.play()
+            }
+            busy = false
+        }
+    }
+
+    fun stop() {
+        busy = true
+        worker.execute {
+            if (!released) runCatching { player.stop() }
+            busy = false
+        }
     }
 
     /// Compteurs de lecture (son décodé, images affichées) pour repérer un son coupé
     fun stats(): Pair<Int, Int>? = runCatching {
+        if (busy || released) return null
         val media = player.media ?: return null
         val s = media.stats
         media.release()
@@ -45,6 +71,7 @@ class VlcEngine(context: Context) {
 
     /// Octets reçus depuis le début de la lecture (pour mesurer le débit)
     fun readBytes(): Long? = runCatching {
+        if (busy || released) return null
         val media = player.media ?: return null
         val s = media.stats
         media.release()
@@ -53,19 +80,24 @@ class VlcEngine(context: Context) {
 
     /// Piste son désactivée après un changement dans le flux : on remet la première disponible
     fun restoreAudioTrack(): Boolean = runCatching {
+        if (busy || released) return false
         if (player.audioTrack != -1) return false
         val track = player.audioTracks?.firstOrNull { it.id != -1 } ?: return false
         player.setAudioTrack(track.id)
     }.getOrDefault(false)
 
     fun release() {
-        runCatching {
-            player.setEventListener(null)
-            player.stop()
-            player.detachViews()
-            player.release()
-            libVlc.release()
+        runCatching { player.setEventListener(null) }
+        runCatching { player.detachViews() }
+        released = true
+        worker.execute {
+            runCatching {
+                player.stop()
+                player.release()
+                libVlc.release()
+            }
         }
+        worker.shutdown()
     }
 }
 

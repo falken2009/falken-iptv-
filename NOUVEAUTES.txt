@@ -25,3 +25,4 @@ Chaînes : l'écran « chaîne momentanément indisponible » du fournisseur est
 Chaînes : passage à une autre qualité en 5 secondes quand le fournisseur affiche « chaîne indisponible » ; petite ligne d'info (débit, qualités) en haut à droite
 Chaînes : l'écran bleu « chaîne momentanément indisponible » est reconnu à l'image, passage à une autre qualité en quelques secondes
 Lecture : retour à l'affichage vidéo d'origine (plus de saccades) ; changer de qualité à la main : deux appuis sur ▶
+Zapping plus rapide et appli plus stable : VLC change de chaîne en arrière-plan ; en cas de fermeture, la cause s'affiche au lancement suivant

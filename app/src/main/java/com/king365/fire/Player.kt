@@ -397,7 +397,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
     // VLC : lance la chaîne (au passage sur VLC ou en zappant), se reconnecte, ou affiche un message clair
     LaunchedEffect(current, useVlc) {
         if (!useVlc) {
-            vlcHolder[0]?.player?.stop()
+            vlcHolder[0]?.stop()
             return@LaunchedEffect
         }
         val engine = vlc()
@@ -421,14 +421,14 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                     val other = qualityAlternative(now, qualityTried)
                     if (other != null) {
                         other.streamId?.let { qualityTried.add(it) }
-                        engine.player.stop()
+                        engine.stop()
                         failures = 0
                         show("${qualityLabel(now.title)} indisponible : passage en ${qualityLabel(other.title)}")
                         play(other)
                         return
                     }
                 }
-                engine.player.stop()
+                engine.stop()
                 error = failMessage
                 return
             }
@@ -481,6 +481,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         while (true) {
             delay(1_000)
             if (error != null || vlcPaused) { waited = 0; mute = 0; continue }
+            if (engine.busy) continue   // chaîne en train de changer : on n'interroge pas VLC
             if (engine.player.isPlaying) {
                 waited = 0
                 val nowMs = System.currentTimeMillis()
@@ -551,7 +552,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                         val other = qualityAlternative(now, qualityTried)
                         if (other != null) {
                             other.streamId?.let { qualityTried.add(it) }
-                            engine.player.stop()
+                            engine.stop()
                             show("${qualityLabel(now.title)} indisponible : passage en ${qualityLabel(other.title)}")
                             play(other)
                             return@LaunchedEffect
@@ -585,7 +586,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                             lastReconnect = now
                             reconnects.add(now)
                             show("🔊 Son perdu : reconnexion…")
-                            engine.player.stop()
+                            engine.stop()
                             delay(1_500)          // laisse le serveur fermer l'ancienne connexion
                             engine.play(latest.url)
                         } else if (mute >= 3 && reconnects.size >= 3) {
@@ -939,14 +940,14 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                                     if (other != null) {
                                         current.streamId?.let { id -> qualityTried.add(id) }
                                         other.streamId?.let { id -> qualityTried.add(id) }
-                                        it.player.stop()
+                                        it.stop()
                                         show("Passage en ${qualityLabel(other.title)}")
                                         play(other)
                                     } else if (second) {
                                         show("Aucune autre qualité trouvée pour cette chaîne")
                                     } else {
                                         show("🔄 Chaîne relancée · appuie encore sur ▶ pour une autre qualité")
-                                        it.player.stop(); it.play(current.url)
+                                        it.play(current.url)
                                     }
                                 }
                                 true
