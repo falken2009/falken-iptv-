@@ -462,6 +462,10 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                 }
             }
         }
+        // Zapping : on attend que la télécommande se calme avant d'ouvrir la chaîne.
+        // Si une autre chaîne est choisie entre-temps, cet effet est annulé et rien n'est ouvert
+        // (ouvrir / fermer des flux à la chaîne faisait planter VLC).
+        if (current.live) delay(400)
         engine.play(current.url, current.startAt)
 
         // Démarrage qui n'aboutit pas, ou direct figé : nouvel essai toutes les 8 secondes

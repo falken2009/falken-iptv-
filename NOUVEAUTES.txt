@@ -27,3 +27,4 @@ Chaînes : l'écran bleu « chaîne momentanément indisponible » est reconnu �
 Lecture : retour à l'affichage vidéo d'origine (plus de saccades) ; changer de qualité à la main : deux appuis sur ▶
 Zapping plus rapide et appli plus stable : VLC change de chaîne en arrière-plan ; en cas de fermeture, la cause s'affiche au lancement suivant
 Zapping : démarrage des chaînes plus rapide avec VLC (mémoire tampon réduite)
+Zapping : changer vite de chaîne ne fait plus fermer l'appli (seule la chaîne où tu t'arrêtes est ouverte)
