@@ -511,7 +511,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                     }
                     lastBytes = bytes ?: -1
                     // Écran fixe à dominante bleue (celui du fournisseur) : image quasi immobile et surtout bleue
-                    val bmp = vlcViewHolder[0]?.frame()
+                    val bmp: android.graphics.Bitmap? = null // lecture de l'image désactivée : la TextureView faisait saccader la vidéo
                     if (bmp == null) {
                         imageDiag = "image ?"
                     } else {
@@ -900,7 +900,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             AndroidView(
                 factory = { ctx ->
                     VlcView(ctx).also { view ->
-                        vlc().player.attachViews(view.layout, null, false, true)
+                        vlc().player.attachViews(view.layout, null, false, false)
                         vlcViewHolder[0] = view
                         view.post { view.requestFocus() }
                     }
@@ -996,7 +996,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             modifier = Modifier.fillMaxSize()
         )
 
-        if (current.live && useVlc && diag.isNotEmpty()) {
+        if (false && current.live && useVlc && diag.isNotEmpty()) {
             Text(
                 diag, fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f),
                 modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
