@@ -44,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -332,6 +333,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
     var retries by remember { mutableIntStateOf(0) }
     /// Versions (HD, FHD, SD…) déjà essayées pour la chaîne en panne ; vidé quand on change de chaîne
     val qualityTried = remember { HashSet<String>() }
+    var lastRightPress by remember { mutableLongStateOf(0L) }
 
     /// Le lecteur de la Fire TV n'y arrive pas : on passe sur VLC (et on s'en souvient pour cette chaîne)
     fun switchToVlc() {
@@ -402,10 +404,14 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         var everPlayed = false
         var waited = 0
         var audioChanged = false
+        /// Pannes de la chaîne : ne revient à 0 qu'après 30 s de lecture sans souci
+        var failures = 0
+        var stableSince = 0L
 
         fun retry() {
             val now = latest
-            if (vlcRetries >= 3) {
+            failures++
+            if (vlcRetries >= 3 || (now.live && failures >= 4)) {
                 // Chaîne en panne dans cette qualité : on essaie la même en FHD, SD, H265…
                 if (now.live) {
                     now.streamId?.let { qualityTried.add(it) }
@@ -413,6 +419,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                     if (other != null) {
                         other.streamId?.let { qualityTried.add(it) }
                         engine.player.stop()
+                        failures = 0
                         show("${qualityLabel(now.title)} indisponible : passage en ${qualityLabel(other.title)}")
                         play(other)
                         return
@@ -461,11 +468,26 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         var tick = 0
         var lastReconnect = 0L
         val reconnects = ArrayList<Long>()
+        var frozenPictures = -1
+        var frozenFor = 0
         while (true) {
             delay(1_000)
             if (error != null || vlcPaused) { waited = 0; mute = 0; continue }
             if (engine.player.isPlaying) {
                 waited = 0
+                val nowMs = System.currentTimeMillis()
+                if (stableSince == 0L) stableSince = nowMs
+                if (nowMs - stableSince > 30_000) failures = 0
+                // Image figée (ou message d'erreur fixe du fournisseur) : aucune nouvelle image depuis 8 s
+                if (latest.live) {
+                    val pics = engine.stats()?.second
+                    if (pics != null && pics == frozenPictures) frozenFor++ else { frozenFor = 0; frozenPictures = pics ?: -1 }
+                    if (frozenFor >= 8) {
+                        frozenFor = 0; frozenPictures = -1; stableSince = 0L
+                        retry()
+                        continue
+                    }
+                }
                 // Son coupé (M6…) : la piste son disparaît ou plus aucun son n'est décodé alors que l'image avance
                 if (audioChanged) {
                     audioChanged = false
@@ -502,8 +524,9 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                 }
                 continue
             }
+            stableSince = 0L
             waited++
-            if (waited >= 12) retry()
+            if (waited >= 12) { waited = 0; retry() }
         }
     }
 
@@ -835,7 +858,21 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
                                 if (!current.live) engine?.player?.let { it.time = it.time + 30_000; show("▶▶ 30 s") }
                                 // Direct : droite relance la chaîne (son coupé, image figée)
-                                else engine?.let { show("🔄 Chaîne relancée"); it.player.stop(); it.play(current.url) }
+                                else engine?.let {
+                                    val t = System.currentTimeMillis()
+                                    val other = if (t - lastRightPress < 5_000) qualityAlternative(current, qualityTried + listOfNotNull(current.streamId)) else null
+                                    lastRightPress = t
+                                    if (other != null) {
+                                        current.streamId?.let { id -> qualityTried.add(id) }
+                                        other.streamId?.let { id -> qualityTried.add(id) }
+                                        it.player.stop()
+                                        show("Passage en ${qualityLabel(other.title)}")
+                                        play(other)
+                                    } else {
+                                        show("🔄 Chaîne relancée · appuie encore sur ▶ pour une autre qualité")
+                                        it.player.stop(); it.play(current.url)
+                                    }
+                                }
                                 true
                             }
                             KeyEvent.KEYCODE_MENU -> { cycleSleep(); true }
