@@ -504,7 +504,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                 // Écran « chaîne momentanément indisponible » du fournisseur : une image fixe en boucle,
                 // donc un débit minuscule (une vraie chaîne envoie bien plus de 40 Ko/s). Au bout de 5 s → autre qualité.
                 if (latest.live) {
-                    val bytes = engine.readBytes()
+                    val bytes: Long? = null // mesure du débit retirée (inutile, et appel VLC de plus)
                     if (bytes != null && lastBytes >= 0 && bytes >= lastBytes) {
                         val rate = bytes - lastBytes
                         lowRate = if (rate < 40_000) lowRate + 1 else 0
@@ -825,6 +825,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         val count = current.siblings.size
         if (count < 2) return
         val next = sibling((current.siblingIndex + delta + count) % count)
+        Journal.log("Zap vers ${next.title}")
         qualityTried.clear()
         play(next)
         flashInfo()

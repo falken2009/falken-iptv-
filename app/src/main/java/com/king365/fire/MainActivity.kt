@@ -30,6 +30,9 @@ class MainActivity : ComponentActivity() {
             runCatching { crashFile.writeText(android.util.Log.getStackTraceString(e).take(4000)) }
             previous?.uncaughtException(t, e)
         }
+        Journal.init(this)?.let { last ->
+            android.widget.Toast.makeText(this, "Fermeture inattendue. Dernières actions : $last".take(300), android.widget.Toast.LENGTH_LONG).show()
+        }
         if (crashFile.exists()) {
             val first = runCatching { crashFile.readLines().take(2).joinToString(" ") }.getOrDefault("")
             android.widget.Toast.makeText(this, "L'appli s'est fermée la dernière fois : $first".take(300), android.widget.Toast.LENGTH_LONG).show()
@@ -62,8 +65,14 @@ class MainActivity : ComponentActivity() {
         handleReminder(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        Journal.running(true)
+    }
+
     override fun onStop() {
         super.onStop()
+        Journal.running(false)
         // Le contrôle parental se reverrouille quand on quitte l'appli
         Prefs.unlocked = false
     }

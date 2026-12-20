@@ -33,6 +33,7 @@ class VlcEngine(context: Context) {
     fun play(url: String, startAtMs: Long? = null) {
         val gen = ++generation
         busy = true
+        Journal.log("VLC ouvre ${url.substringAfterLast('/').take(30)}")
         worker.execute {
             // Zapping rapide : seul le dernier choix est lancé
             if (released || gen != generation) { busy = false; return@execute }
@@ -50,7 +51,7 @@ class VlcEngine(context: Context) {
                 player.media = media
                 media.release()
                 player.play()
-            }
+            }.onFailure { Journal.log("VLC erreur ${it.javaClass.simpleName}") }
             busy = false
         }
     }
