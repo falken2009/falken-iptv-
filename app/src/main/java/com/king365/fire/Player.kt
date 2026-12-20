@@ -445,6 +445,8 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         var lastPictures = -1
         var mute = 0
         var tick = 0
+        var lastReconnect = 0L
+        val reconnects = ArrayList<Long>()
         while (true) {
             delay(1_000)
             if (error != null || vlcPaused) { waited = 0; mute = 0; continue }
@@ -465,10 +467,22 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                         mute = if (imageMoves && soundStuck) mute + 1 else 0
                         lastAudio = audio
                         lastPictures = pictures
-                        if (mute >= 1) {
+                        val now = System.currentTimeMillis()
+                        reconnects.removeAll { now - it > 10 * 60_000 }
+                        // 3 s de silence confirmé, au moins 45 s entre deux relances, 3 au plus en 10 min :
+                        // des relances trop rapprochées ouvrent deux connexions et le fournisseur coupe
+                        // (« limite de streams dépassée »)
+                        if (mute >= 3 && now - lastReconnect > 45_000 && reconnects.size < 3) {
                             mute = 0; lastAudio = -1; lastPictures = -1
-                            show("🔊 Son rétabli")
+                            lastReconnect = now
+                            reconnects.add(now)
+                            show("🔊 Son perdu : reconnexion…")
+                            engine.player.stop()
+                            delay(1_500)          // laisse le serveur fermer l'ancienne connexion
                             engine.play(latest.url)
+                        } else if (mute >= 3 && reconnects.size >= 3) {
+                            mute = 0
+                            show("🔊 Son coupé : appuie sur ▶ (droite) pour relancer")
                         }
                     }
                 }
@@ -806,7 +820,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
                                 if (!current.live) engine?.player?.let { it.time = it.time + 30_000; show("▶▶ 30 s") }
                                 // Direct : droite relance la chaîne (son coupé, image figée)
-                                else engine?.let { show("🔄 Chaîne relancée"); it.play(current.url) }
+                                else engine?.let { show("🔄 Chaîne relancée"); it.player.stop(); it.play(current.url) }
                                 true
                             }
                             KeyEvent.KEYCODE_MENU -> { cycleSleep(); true }
