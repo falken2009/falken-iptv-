@@ -538,8 +538,9 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                         val d = if (same) diff / (n * 3) else 99
                         lastFrame = px
                         // Écran du fournisseur : couleur moyenne nettement bleue et image (presque) immobile
-                        val blueScreen = ab > 70 && ab * 10 > ar * 17 && ab * 10 > ag * 17
-                        placeholder = if (blueScreen && d < 12) placeholder + 1 else 0
+                        // Mesuré sur l'écran Atlas Pro : R17 V14 B44, image totalement immobile (Δ0)
+                        val blueScreen = ab >= 30 && ab >= ar * 2 && ab >= ag * 2
+                        placeholder = if (blueScreen && d <= 2) placeholder + 1 else 0
                         imageDiag = "R$ar V$ag B$ab Δ$d ${if (placeholder > 0) "écran bleu $placeholder/4" else ""}"
                     }
                     if (placeholder >= 4) { lowRate = 5; placeholder = 0; lastFrame = null }
