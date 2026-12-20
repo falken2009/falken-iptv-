@@ -476,6 +476,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         var lastBytes = -1L
         var lowRate = 0
         var lastFrame: IntArray? = null
+        var imageDiag = ""
         var placeholder = 0
         while (true) {
             delay(1_000)
@@ -506,31 +507,40 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                             val key = XmlTv.simplify(me.name)
                             Session.liveChannels.count { it.id != me.id && XmlTv.simplify(it.name) == key }
                         } ?: 0
-                        diag = "VLC · ${rate / 1000} Ko/s · $others autre(s) qualité(s) · v${BuildConfig.VERSION_CODE}"
+                        diag = "VLC · ${rate / 1000} Ko/s · $others autre(s) qualité(s) · $imageDiag · v${BuildConfig.VERSION_CODE}"
                     }
                     lastBytes = bytes ?: -1
                     // Écran fixe à dominante bleue (celui du fournisseur) : image quasi immobile et surtout bleue
-                    vlcViewHolder[0]?.frame()?.let { bmp ->
+                    val bmp = vlcViewHolder[0]?.frame()
+                    if (bmp == null) {
+                        imageDiag = "image ?"
+                    } else {
                         val px = IntArray(bmp.width * bmp.height)
                         bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
                         bmp.recycle()
-                        var blue = 0
+                        var sr = 0L; var sg = 0L; var sb = 0L
                         var diff = 0L
                         val prev = lastFrame
+                        val same = prev != null && prev.size == px.size
                         for (i in px.indices) {
                             val c = px[i]
                             val r = (c shr 16) and 255
                             val g = (c shr 8) and 255
                             val b = c and 255
-                            if (b > 120 && b > r + 50 && b > g + 50) blue++
-                            if (prev != null && prev.size == px.size) {
-                                val q = prev[i]
+                            sr += r; sg += g; sb += b
+                            if (same) {
+                                val q = prev!![i]
                                 diff += kotlin.math.abs(r - ((q shr 16) and 255)) + kotlin.math.abs(g - ((q shr 8) and 255)) + kotlin.math.abs(b - (q and 255))
                             }
                         }
-                        val still = prev != null && prev.size == px.size && diff / (px.size * 3) < 4
+                        val n = px.size
+                        val ar = sr / n; val ag = sg / n; val ab = sb / n
+                        val d = if (same) diff / (n * 3) else 99
                         lastFrame = px
-                        placeholder = if (still && blue > px.size * 0.35) placeholder + 1 else 0
+                        // Écran du fournisseur : couleur moyenne nettement bleue et image (presque) immobile
+                        val blueScreen = ab > 70 && ab * 10 > ar * 17 && ab * 10 > ag * 17
+                        placeholder = if (blueScreen && d < 12) placeholder + 1 else 0
+                        imageDiag = "R$ar V$ag B$ab Δ$d ${if (placeholder > 0) "écran bleu $placeholder/4" else ""}"
                     }
                     if (placeholder >= 4) { lowRate = 5; placeholder = 0; lastFrame = null }
                     if (lowRate >= 5) {
