@@ -16,7 +16,7 @@ import org.videolan.libvlc.util.VLCVideoLayout
 class VlcEngine(context: Context) {
     private val libVlc = LibVLC(
         context.applicationContext,
-        arrayListOf("--network-caching=1500", "--live-caching=1500", "--http-reconnect", "--stats",
+        arrayListOf("--network-caching=800", "--live-caching=800", "--clock-jitter=0", "--clock-synchro=0", "--http-reconnect", "--stats",
             // Sortie son OpenSL ES : se remet mieux que AudioTrack quand le format du son change (M6…)
             "--aout=opensles", "--no-spdif")
     )
@@ -42,6 +42,10 @@ class VlcEngine(context: Context) {
                 media.setHWDecoderEnabled(true, false)
                 media.addOption(":http-user-agent=${Http.userAgent}")
                 media.addOption(":http-reconnect")
+                // Démarrage rapide : petite mémoire tampon, pas d'attente de synchronisation d'horloge
+                media.addOption(":network-caching=800")
+                media.addOption(":clock-jitter=0")
+                media.addOption(":clock-synchro=0")
                 startAtMs?.let { media.addOption(":start-time=${it / 1000}") }
                 player.media = media
                 media.release()
