@@ -19,3 +19,4 @@ Noël : neige qui coule sur les tuiles de l'accueil et flocons qui tombent, jusq
 Fêtes : décor Saint-Valentin (février), Pâques (mois de Pâques) et Halloween (octobre) sur l'accueil, en plus de la neige de décembre
 Son : reconnexion immédiate dès que le son se coupe (environ 1 seconde)
 Son coupé : relances automatiques espacées (au moins 45 s, 3 max en 10 min) pour ne plus dépasser la limite de connexions du fournisseur
+Chaînes : si une chaîne ne marche pas en HD, l'appli lance toute seule la même en FHD, SD ou H265

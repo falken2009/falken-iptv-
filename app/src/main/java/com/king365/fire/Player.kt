@@ -330,6 +330,8 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
     }
 
     var retries by remember { mutableIntStateOf(0) }
+    /// Versions (HD, FHD, SD…) déjà essayées pour la chaîne en panne ; vidé quand on change de chaîne
+    val qualityTried = remember { HashSet<String>() }
 
     /// Le lecteur de la Fire TV n'y arrive pas : on passe sur VLC (et on s'en souvient pour cette chaîne)
     fun switchToVlc() {
@@ -404,6 +406,18 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         fun retry() {
             val now = latest
             if (vlcRetries >= 3) {
+                // Chaîne en panne dans cette qualité : on essaie la même en FHD, SD, H265…
+                if (now.live) {
+                    now.streamId?.let { qualityTried.add(it) }
+                    val other = qualityAlternative(now, qualityTried)
+                    if (other != null) {
+                        other.streamId?.let { qualityTried.add(it) }
+                        engine.player.stop()
+                        show("${qualityLabel(now.title)} indisponible : passage en ${qualityLabel(other.title)}")
+                        play(other)
+                        return
+                    }
+                }
                 engine.player.stop()
                 error = failMessage
                 return
@@ -711,6 +725,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         val count = current.siblings.size
         if (count < 2) return
         val next = sibling((current.siblingIndex + delta + count) % count)
+        qualityTried.clear()
         play(next)
         flashInfo()
     }

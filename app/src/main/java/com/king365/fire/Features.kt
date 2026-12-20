@@ -583,6 +583,36 @@ fun liveItemFor(channel: LiveChannel, list: List<LiveChannel>): PlayItem {
     )
 }
 
+/// Qualité lue dans le nom de la chaîne (FHD, HD, SD, H265)
+fun qualityLabel(name: String): String {
+    val u = name.uppercase()
+    return when {
+        "FHD" in u || "1080" in u -> "FHD"
+        "H265" in u || "HEVC" in u -> "H265"
+        Regex("\\bUHD\\b|\\b4K\\b").containsMatchIn(u) -> "4K"
+        Regex("\\bHD\\b").containsMatchIn(u) -> "HD"
+        Regex("\\bSD\\b").containsMatchIn(u) -> "SD"
+        else -> "autre version"
+    }
+}
+
+/**
+ * La même chaîne dans une autre qualité (TF1 HD → TF1 FHD → TF1 SD → TF1 H265…),
+ * en sautant celles déjà essayées. Les voisines de zapping restent les mêmes.
+ */
+fun qualityAlternative(item: PlayItem, tried: Set<String>): PlayItem? {
+    val id = item.streamId ?: return null
+    val all = Session.liveChannels
+    val me = all.firstOrNull { it.id == id } ?: return null
+    val key = XmlTv.simplify(me.name)
+    if (key.isEmpty()) return null
+    val order = listOf("FHD", "HD", "SD", "H265", "4K", "autre version")
+    val other = all.filter { it.id != id && it.id !in tried && XmlTv.simplify(it.name) == key }
+        .minByOrNull { order.indexOf(qualityLabel(it.name)) } ?: return null
+    val url = other.url ?: Session.api?.liveUrl(other) ?: return null
+    return item.copy(title = other.name, url = url, streamId = other.id, logo = other.icon ?: item.logo)
+}
+
 // ---------- Multi-écran ----------
 
 @Composable
