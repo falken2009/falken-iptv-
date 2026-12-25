@@ -16,7 +16,7 @@ import org.videolan.libvlc.util.VLCVideoLayout
 class VlcEngine(context: Context) {
     private val libVlc = LibVLC(
         context.applicationContext,
-        arrayListOf("--network-caching=800", "--live-caching=800", "--clock-jitter=0", "--clock-synchro=0", "--http-reconnect", "--stats",
+        arrayListOf("--network-caching=800", "--live-caching=800", "--clock-jitter=0", "--clock-synchro=0", "--stats",
             // Sortie son OpenSL ES : se remet mieux que AudioTrack quand le format du son change (M6…)
             "--aout=opensles", "--no-spdif")
     )
@@ -30,10 +30,12 @@ class VlcEngine(context: Context) {
     @Volatile private var released = false
     @Volatile private var generation = 0
 
-    fun play(url: String, startAtMs: Long? = null) {
+    /// live : VLC ne doit pas rouvrir le flux tout seul après une coupure. Il le faisait en silence, et le
+    /// serveur renvoyait les dernières secondes (la même pub plusieurs fois) : c'est l'appli qui s'en charge.
+    fun play(url: String, startAtMs: Long? = null, live: Boolean = true) {
         val gen = ++generation
         busy = true
-        Journal.log("VLC ouvre ${url.substringAfterLast('/').take(30)}")
+        Journal.log("VLC ouvre ${url.substringBefore('?').substringAfterLast('/').take(30)}")
         worker.execute {
             // Zapping rapide : seul le dernier choix est lancé
             if (released || gen != generation) { busy = false; return@execute }
@@ -42,7 +44,7 @@ class VlcEngine(context: Context) {
                 val media = Media(libVlc, Uri.parse(url))
                 media.setHWDecoderEnabled(true, false)
                 media.addOption(":http-user-agent=${Http.userAgent}")
-                media.addOption(":http-reconnect")
+                media.addOption(if (live) ":no-http-reconnect" else ":http-reconnect")
                 // Démarrage rapide : petite mémoire tampon, pas d'attente de synchronisation d'horloge
                 media.addOption(":network-caching=800")
                 media.addOption(":clock-jitter=0")

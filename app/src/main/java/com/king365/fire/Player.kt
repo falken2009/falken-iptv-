@@ -411,7 +411,10 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         var failures = 0
         var stableSince = 0L
         /// Lien réellement ouvert (la chaîne, ou son autre format)
-        var vlcUrl = current.url
+        val hls = if (current.live) LiveFormat.alternate(current.url)?.takeIf { ".m3u8" in it } else null
+        var vlcUrl = if (hls != null && LiveFormat.steadyWithHls(current.url)) hls else current.url
+        /// Coupures du serveur pendant une lecture qui marchait
+        val cuts = ArrayList<Long>()
 
         fun retry(reason: String) {
             val now = latest
@@ -419,7 +422,21 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             // et faisait revoir plusieurs fois la même pub.
             val wasStable = stableSince != 0L && System.currentTimeMillis() - stableSince > 30_000
             stableSince = 0L
-            Journal.log("VLC relance : $reason")
+            Journal.log("VLC relance : $reason (${if (".m3u8" in vlcUrl) "HLS" else "TS"})")
+            // Flux TS coupé à répétition : à chaque réouverture le serveur renvoie du déjà vu. En HLS, les
+            // morceaux sont numérotés et VLC reprend au bon endroit : on y passe, une seule fois.
+            if (wasStable) {
+                val t = System.currentTimeMillis()
+                cuts.removeAll { t - it > 10 * 60_000 }
+                cuts.add(t)
+                if (hls != null && vlcUrl != hls && cuts.size >= 2) {
+                    vlcUrl = hls
+                    LiveFormat.rememberHls(now.url)
+                    Journal.log("Coupures répétées : passage en HLS")
+                }
+            } else if (hls != null && vlcUrl == hls) {
+                LiveFormat.forgetHls(now.url)   // le HLS ne marche pas sur cette chaîne
+            }
             failures++
             if (vlcRetries >= 3 || (now.live && failures >= 4)) {
                 // Chaîne en panne dans cette qualité : on essaie la même en FHD, SD, H265…
@@ -446,10 +463,10 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             waited = 0
             vlcUrl = when {
                 wasStable -> vlcUrl
-                alt != null && vlcRetries % 2 == 1 -> alt
+                alt != null && vlcUrl == now.url -> alt
                 else -> now.url
             }
-            engine.play(vlcUrl)
+            engine.play(vlcUrl, live = now.live)
         }
 
         engine.player.setEventListener { ev ->
@@ -478,7 +495,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         // Si une autre chaîne est choisie entre-temps, cet effet est annulé et rien n'est ouvert
         // (ouvrir / fermer des flux à la chaîne faisait planter VLC).
         if (current.live) delay(400)
-        engine.play(current.url, current.startAt)
+        engine.play(vlcUrl, current.startAt, current.live)
 
         // Démarrage qui n'aboutit pas, ou direct figé : nouvel essai toutes les 8 secondes
         var lastAudio = -1

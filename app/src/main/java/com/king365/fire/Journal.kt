@@ -11,6 +11,7 @@ import java.util.Locale
  * (un plantage de VLC ferme l'appli sans laisser de message Java).
  */
 object Journal {
+    private const val KEEP = 40
     private var file: File? = null
     private var flag: File? = null
     private val lines = ArrayDeque<String>()
@@ -23,7 +24,7 @@ object Journal {
         val crashed = flag?.exists() == true
         val previous = runCatching { file?.readLines().orEmpty() }.getOrDefault(emptyList())
         lines.clear()
-        lines.addAll(previous.takeLast(20))
+        lines.addAll(previous.takeLast(KEEP))
         return if (crashed && previous.isNotEmpty()) previous.takeLast(3).joinToString(" | ") else null
     }
 
@@ -31,10 +32,14 @@ object Journal {
         runCatching { if (on) flag?.writeText("1") else flag?.delete() }
     }
 
+    /// Dernières actions, à montrer dans les Réglages
+    @Synchronized
+    fun recent(): String = lines.joinToString("\n")
+
     @Synchronized
     fun log(text: String) {
         lines.addLast("${fmt.format(Date())} $text")
-        while (lines.size > 20) lines.removeFirst()
+        while (lines.size > KEEP) lines.removeFirst()
         runCatching { file?.writeText(lines.joinToString("\n")) }
     }
 }

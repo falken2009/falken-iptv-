@@ -532,6 +532,13 @@ fun SettingsScreen(onLogout: () -> Unit, onSwitch: (Prefs.Subscription) -> Unit,
             }
             PremiumSettings()
             ConnectionCheckPanel()
+            // Dernières actions du lecteur (coupures, relances) : à prendre en photo en cas de souci
+            var journal by remember { mutableStateOf<String?>(null) }
+            ButtonTile(if (journal == null) "Voir le journal de lecture" else "Cacher le journal", primary = false,
+                modifier = Modifier.fillMaxWidth()) {
+                journal = if (journal == null) Journal.recent().lines().takeLast(15).joinToString("\n").ifBlank { "Journal vide" } else null
+            }
+            journal?.let { Text(it, color = Muted, fontSize = 12.sp) }
             if (BuildConfig.TMDB_ALLOWED) TmdbSettings()
             SubscriptionsChooser(onSwitch)
             SyncSettings()

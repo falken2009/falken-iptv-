@@ -667,6 +667,11 @@ object LiveFormat {
         if (remembered.remove(id(url))) save()
     }
 
+    /// Chaînes que VLC lit mieux en HLS : leur flux TS est coupé sans arrêt par le serveur
+    fun steadyWithHls(url: String) = id(url) + "#vlc" in remembered
+    fun rememberHls(url: String) { if (remembered.add(id(url) + "#vlc")) save() }
+    fun forgetHls(url: String) { if (remembered.remove(id(url) + "#vlc")) save() }
+
     private fun save() {
         prefs?.edit()?.putStringSet("alt", remembered.toList().takeLast(500).toSet())?.apply()
     }
