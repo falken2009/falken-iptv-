@@ -410,9 +410,16 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         /// Pannes de la chaîne : ne revient à 0 qu'après 30 s de lecture sans souci
         var failures = 0
         var stableSince = 0L
+        /// Lien réellement ouvert (la chaîne, ou son autre format)
+        var vlcUrl = current.url
 
-        fun retry() {
+        fun retry(reason: String) {
             val now = latest
+            // La chaîne marchait bien : on rouvre le même format. L'autre démarre en retard sur le direct
+            // et faisait revoir plusieurs fois la même pub.
+            val wasStable = stableSince != 0L && System.currentTimeMillis() - stableSince > 30_000
+            stableSince = 0L
+            Journal.log("VLC relance : $reason")
             failures++
             if (vlcRetries >= 3 || (now.live && failures >= 4)) {
                 // Chaîne en panne dans cette qualité : on essaie la même en FHD, SD, H265…
@@ -437,7 +444,12 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             val alt = if (now.live) LiveFormat.alternate(now.url) else null
             show("Reconnexion…")
             waited = 0
-            engine.play(if (alt != null && vlcRetries % 2 == 1) alt else now.url)
+            vlcUrl = when {
+                wasStable -> vlcUrl
+                alt != null && vlcRetries % 2 == 1 -> alt
+                else -> now.url
+            }
+            engine.play(vlcUrl)
         }
 
         engine.player.setEventListener { ev ->
@@ -447,14 +459,14 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                     vlcRetries = 0
                     error = null
                 }
-                MediaPlayer.Event.EncounteredError -> retry()
+                MediaPlayer.Event.EncounteredError -> retry("erreur")
                 // La chaîne change de piste son en cours de route : on remet une piste si elle a disparu
                 MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected ->
                     if (ev.esChangedType == org.videolan.libvlc.interfaces.IMedia.Track.Type.Audio) audioChanged = true
                 MediaPlayer.Event.EndReached -> {
                     val now = latest
                     when {
-                        now.live -> retry() // un direct ne se termine pas : le flux a coupé
+                        now.live -> retry("flux coupé") // un direct ne se termine pas : le flux a coupé
                         now.autoNext && Premium.active && now.siblingIndex + 1 < now.siblings.size -> upNext = now.siblings[now.siblingIndex + 1]
                             .copy(siblings = now.siblings, siblingIndex = now.siblingIndex + 1, autoNext = true)
                         else -> onExit()
@@ -472,6 +484,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         var lastAudio = -1
         var lastPictures = -1
         var mute = 0
+        var softAudio = false
         var tick = 0
         var lastReconnect = 0L
         val reconnects = ArrayList<Long>()
@@ -495,9 +508,15 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                 if (latest.live) {
                     val pics = engine.stats()?.second
                     if (pics != null && pics == frozenPictures) frozenFor++ else { frozenFor = 0; frozenPictures = pics ?: -1 }
-                    if (frozenFor >= 8) {
-                        frozenFor = 0; frozenPictures = -1; stableSince = 0L
-                        retry()
+                    // Chaîne qui tournait depuis plus d'une minute : on lui laisse le temps de repartir seule
+                    // (petits blocages au passage des pubs), et on espace les relances
+                    val settled = nowMs - stableSince > 60_000
+                    reconnects.removeAll { nowMs - it > 10 * 60_000 }
+                    val allowed = !settled || (frozenFor >= 15 && nowMs - lastReconnect > 45_000 && reconnects.size < 3)
+                    if (frozenFor >= 8 && allowed) {
+                        frozenFor = 0; frozenPictures = -1
+                        if (settled) { lastReconnect = nowMs; reconnects.add(nowMs) }
+                        retry("image figée")
                         continue
                     }
                 }
@@ -578,22 +597,31 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                         val imageMoves = lastPictures >= 0 && pictures != lastPictures
                         val soundStuck = lastAudio > 0 && audio == lastAudio
                         mute = if (imageMoves && soundStuck) mute + 1 else 0
+                        if (mute == 0) softAudio = false
                         lastAudio = audio
                         lastPictures = pictures
                         val now = System.currentTimeMillis()
                         reconnects.removeAll { now - it > 10 * 60_000 }
-                        // 3 s de silence confirmé, au moins 45 s entre deux relances, 3 au plus en 10 min :
+                        // 3 s de silence : on rallume d'abord le son sans rouvrir la chaîne
+                        if (mute == 3 && !softAudio) {
+                            softAudio = true
+                            Journal.log("Son bloqué : piste rallumée")
+                            engine.resetAudio()
+                            continue
+                        }
+                        // Toujours rien après 10 s : on rouvre. Au moins 45 s entre deux relances, 3 au plus en 10 min :
                         // des relances trop rapprochées ouvrent deux connexions et le fournisseur coupe
                         // (« limite de streams dépassée »)
-                        if (mute >= 3 && now - lastReconnect > 45_000 && reconnects.size < 3) {
-                            mute = 0; lastAudio = -1; lastPictures = -1
+                        if (mute >= 10 && now - lastReconnect > 45_000 && reconnects.size < 3) {
+                            mute = 0; softAudio = false; stableSince = 0L; lastAudio = -1; lastPictures = -1
                             lastReconnect = now
                             reconnects.add(now)
                             show("🔊 Son perdu : reconnexion…")
                             engine.stop()
                             delay(1_500)          // laisse le serveur fermer l'ancienne connexion
-                            engine.play(latest.url)
-                        } else if (mute >= 3 && reconnects.size >= 3) {
+                            Journal.log("VLC relance : son perdu")
+                            engine.play(vlcUrl)
+                        } else if (mute >= 10 && reconnects.size >= 3) {
                             mute = 0
                             show("🔊 Son coupé : appuie sur ▶ (droite) pour relancer")
                         }
@@ -603,7 +631,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             }
             stableSince = 0L
             waited++
-            if (waited >= 12) { waited = 0; retry() }
+            if (waited >= 12) { waited = 0; retry("ne démarre pas") }
         }
     }
 

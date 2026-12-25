@@ -91,6 +91,15 @@ class VlcEngine(context: Context) {
         player.setAudioTrack(track.id)
     }.getOrDefault(false)
 
+    /// Son bloqué : on éteint et on rallume la piste, sans rouvrir la chaîne (donc sans revenir en arrière)
+    fun resetAudio(): Boolean = runCatching {
+        if (busy || released) return false
+        val now = player.audioTrack
+        val id = if (now != -1) now else player.audioTracks?.firstOrNull { it.id != -1 }?.id ?: return false
+        player.setAudioTrack(-1)
+        player.setAudioTrack(id)
+    }.getOrDefault(false)
+
     fun release() {
         runCatching { player.setEventListener(null) }
         runCatching { player.detachViews() }
