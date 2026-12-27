@@ -78,9 +78,15 @@ private fun <T> CatalogRowsScreen(
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val topFocus = remember { FocusRequester() }
     val rowScope = androidx.compose.runtime.rememberCoroutineScope()
-    BackToTop(
-        atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0,
-        scrollToTop = { listState.scrollToItem(0) },
+    // « Derniers ajouts » est aussi ramenée à sa première affiche, sinon elle n'est pas à l'écran pour prendre le focus
+    val topRow = androidx.compose.foundation.lazy.rememberLazyListState()
+    val topJump = rememberTopJump(
+        atTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
+        scrollToTop = {
+            listState.scrollToItem(0)
+            // Délai limité : la rangée peut être encore en chargement
+            kotlinx.coroutines.withTimeoutOrNull(500) { topRow.scrollToItem(0) }
+        },
         focusTop = topFocus
     )
 
@@ -101,7 +107,7 @@ private fun <T> CatalogRowsScreen(
             loading -> Loading()
             error != null -> Message("Impossible de charger les catégories", error)
             categories.isEmpty() -> Message("Aucune catégorie")
-            else -> Column(Modifier.fillMaxSize().padding(start = 28.dp, top = 20.dp)) {
+            else -> Column(Modifier.fillMaxSize().then(topJump.keys).padding(start = 28.dp, top = 20.dp)) {
                 // En-tête : titre de l'écran puis le titre sélectionné
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(title, fontSize = 20.sp, fontWeight = FontWeight.Black, color = KingRed)
@@ -141,6 +147,7 @@ private fun <T> CatalogRowsScreen(
                             },
                             onItemFocused = { lastItem = it },
                             topFocus = if (category == Catalog.RECENT) topFocus else null,
+                            topRow = if (category == Catalog.RECENT) topRow else null,
                             loadRow = loadRow,
                             describe = describe,
                             onFocus = { focusedState.set(it) },
@@ -152,6 +159,7 @@ private fun <T> CatalogRowsScreen(
                 }
             }
         }
+        TopHint(topJump)
         if (askPin) UnlockOverlay { askPin = false }
     }
 }
@@ -164,6 +172,7 @@ private fun <T> CatalogRow(
     fallback: Boolean,
     onItemFocused: (Int) -> Unit,
     topFocus: FocusRequester?,
+    topRow: androidx.compose.foundation.lazy.LazyListState?,
     onRowFocused: () -> Unit,
     loadRow: suspend (Category) -> List<T>,
     describe: (T) -> RowItem<T>,
@@ -178,7 +187,7 @@ private fun <T> CatalogRow(
     val ownFocus = remember { FocusRequester() }
     val firstFocus = topFocus ?: ownFocus
     val restoreFocus = remember { FocusRequester() }
-    val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val rowState = topRow ?: androidx.compose.foundation.lazy.rememberLazyListState()
 
     // Chaque rangée se charge quand elle apparaît à l'écran (et reste en mémoire ensuite)
     LaunchedEffect(category.id, locked) {

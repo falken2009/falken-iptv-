@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyEvent
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
@@ -515,12 +516,17 @@ fun BackdropBackground(image: String?, content: @Composable BoxScope.() -> Unit)
     }
 }
 
-/// Retour dans une longue liste : remonte d'abord tout en haut (et y remet le focus) ;
-/// un second appui sur Retour quitte l'écran
+/// Remontée en une fois tout en haut d'une longue liste : Retour, ▲ maintenu ou ⏪.
+/// Le focus se pose sur le premier élément ; un second appui sur Retour quitte l'écran.
+class TopJump(val visible: Boolean, val keys: Modifier)
+
 @Composable
-fun BackToTop(atTop: Boolean, scrollToTop: suspend () -> Unit, focusTop: androidx.compose.ui.focus.FocusRequester) {
+fun rememberTopJump(
+    atTop: () -> Boolean, scrollToTop: suspend () -> Unit, focusTop: androidx.compose.ui.focus.FocusRequester
+): TopJump {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    androidx.activity.compose.BackHandler(enabled = !atTop) {
+    val top by remember { androidx.compose.runtime.derivedStateOf(atTop) }
+    val jump: () -> Unit = {
         scope.launch {
             scrollToTop()
             // L'élément du haut doit d'abord réapparaître à l'écran
@@ -530,6 +536,42 @@ fun BackToTop(atTop: Boolean, scrollToTop: suspend () -> Unit, focusTop: android
             }
         }
     }
+    androidx.activity.compose.BackHandler(enabled = !top) { jump() }
+    // ▲ encore enfoncé après la remontée : ignoré jusqu'à ce qu'on relâche, sinon on sortirait de la liste
+    val held = remember { booleanArrayOf(false) }
+    val keys = Modifier.onPreviewKeyEvent { e ->
+        val up = e.key == Key.DirectionUp
+        when {
+            e.type == KeyEventType.KeyUp -> {
+                val swallow = up && held[0]
+                if (up) held[0] = false
+                swallow
+            }
+            up && held[0] && e.nativeKeyEvent.repeatCount > 0 -> true
+            up && !top && e.nativeKeyEvent.repeatCount > 0 &&
+                e.nativeKeyEvent.eventTime - e.nativeKeyEvent.downTime >= 700 -> { held[0] = true; jump(); true }
+            e.key == Key.MediaRewind && !top && e.nativeKeyEvent.repeatCount == 0 -> { jump(); true }
+            else -> { if (up) held[0] = false; false }
+        }
+    }
+    return TopJump(!top, keys)
+}
+
+/// Rappel affiché en haut à droite dès qu'on est descendu dans la liste
+@Composable
+fun BoxScope.TopHint(jump: TopJump) {
+    if (!jump.visible) return
+    Text(
+        Lang.t("⬆ Tout en haut : touche Retour ou ▲ maintenu"),
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .align(Alignment.TopEnd)
+            .padding(top = 22.dp, end = 28.dp)
+            .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    )
 }
 
 /// Case à remplir : le clavier ne s'ouvre plus tout seul quand on arrive dessus,

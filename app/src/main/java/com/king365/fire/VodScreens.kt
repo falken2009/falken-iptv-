@@ -83,6 +83,7 @@ private fun CategoryScreen(
     val first = remember { FocusRequester() }
     val memory = rememberFocusMemory(first)
     val catState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val topJump = rememberTopJump({ catState.firstVisibleItemIndex == 0 }, { catState.scrollToItem(0) }, first)
 
     LaunchedEffect(Unit) {
         if (categories.isEmpty()) {
@@ -105,7 +106,7 @@ private fun CategoryScreen(
             loading -> Loading()
             error != null -> Message("Impossible de charger les catégories", error)
             categories.isEmpty() -> Message("Aucune catégorie")
-            else -> Column(Modifier.fillMaxSize().padding(24.dp)) {
+            else -> Column(Modifier.fillMaxSize().then(topJump.keys).padding(24.dp)) {
                 ScreenTitle(title)
                 ButtonTile(Lang.t("🔎 Rechercher"), Modifier.width(260.dp), primary = false) { onSearch() }
                 Spacer(Modifier.height(8.dp))
@@ -131,6 +132,7 @@ private fun CategoryScreen(
                 }
             }
         }
+        TopHint(topJump)
         if (askPin) UnlockOverlay { askPin = false }
     }
 }
@@ -234,7 +236,7 @@ fun MovieGridScreen(nav: Navigator, category: Category) {
     // Retour : remonte en haut de la grille avant de quitter l'écran
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val gridScope = androidx.compose.runtime.rememberCoroutineScope()
-    BackToTop(gridState.firstVisibleItemIndex == 0, { gridState.scrollToItem(0) }, first)
+    val topJump = rememberTopJump({ gridState.firstVisibleItemIndex == 0 }, { gridState.scrollToItem(0) }, first)
     // Image de fond : l'affiche sélectionnée
     val backdropState = rememberDebounced<String?>(null)
     val backdrop = backdropState.value
@@ -300,7 +302,7 @@ fun MovieGridScreen(nav: Navigator, category: Category) {
             list == null -> Loading()
             list.isEmpty() -> Message("Aucun film dans cette catégorie")
             computed == null -> Loading()
-            else -> Column(Modifier.fillMaxSize().padding(24.dp)) {
+            else -> Column(Modifier.fillMaxSize().then(topJump.keys).padding(24.dp)) {
                 ScreenTitle(category.name)
                 if (!isRecent) SortBar(showSagas = true)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(4.dp)) {
@@ -375,6 +377,7 @@ fun MovieGridScreen(nav: Navigator, category: Category) {
                 }
             }
         }
+        TopHint(topJump)
     }
 }
 
@@ -385,7 +388,7 @@ fun SagaScreen(nav: Navigator, name: String, movies: List<Movie>) {
     // Retour : remonte en haut de la grille avant de quitter l'écran
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val gridScope = androidx.compose.runtime.rememberCoroutineScope()
-    BackToTop(gridState.firstVisibleItemIndex == 0, { gridState.scrollToItem(0) }, first)
+    val topJump = rememberTopJump({ gridState.firstVisibleItemIndex == 0 }, { gridState.scrollToItem(0) }, first)
     val backdropState = rememberDebounced(movies.firstOrNull()?.icon)
     val backdrop = backdropState.value
     LaunchedEffect(Unit) {
@@ -393,7 +396,7 @@ fun SagaScreen(nav: Navigator, name: String, movies: List<Movie>) {
         memory.requestStart()
     }
     BackdropBackground(backdrop) {
-        Column(Modifier.fillMaxSize().padding(24.dp)) {
+        Column(Modifier.fillMaxSize().then(topJump.keys).padding(24.dp)) {
             ScreenTitle("$name · ${movies.size} films")
             LazyVerticalGrid(
                     state = gridState,
@@ -418,6 +421,7 @@ fun SagaScreen(nav: Navigator, name: String, movies: List<Movie>) {
                 }
             }
         }
+        TopHint(topJump)
     }
 }
 
@@ -483,7 +487,7 @@ fun SeriesGridScreen(nav: Navigator, category: Category) {
     // Retour : remonte en haut de la grille avant de quitter l'écran
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val gridScope = androidx.compose.runtime.rememberCoroutineScope()
-    BackToTop(gridState.firstVisibleItemIndex == 0, { gridState.scrollToItem(0) }, first)
+    val topJump = rememberTopJump({ gridState.firstVisibleItemIndex == 0 }, { gridState.scrollToItem(0) }, first)
     val backdropState = rememberDebounced<String?>(null)
     val backdrop = backdropState.value
 
@@ -535,7 +539,7 @@ fun SeriesGridScreen(nav: Navigator, category: Category) {
             list == null -> Loading()
             list.isEmpty() -> Message("Aucune série dans cette catégorie")
             computed == null -> Loading()
-            else -> Column(Modifier.fillMaxSize().padding(24.dp)) {
+            else -> Column(Modifier.fillMaxSize().then(topJump.keys).padding(24.dp)) {
                 ScreenTitle(category.name)
                 if (!isRecent) SortBar(showSagas = true, series = true)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(4.dp)) {
@@ -577,6 +581,7 @@ fun SeriesGridScreen(nav: Navigator, category: Category) {
                 }
             }
         }
+        TopHint(topJump)
     }
 }
 
