@@ -120,12 +120,14 @@ class TsRelay(private val userAgent: () -> String, private val log: (String) -> 
 
             val seam = TsSeam(log)
             val echo = TsEcho(log)
+            val restart = TsRestart(log)
+            val clock = TsClock()
             var c = first
             var fails = 0
             while (!closed) {
                 val before = seam.sent
                 if (c != null) {
-                    runCatching { c!!.inputStream.use { pump(it, out, seam, echo) } }
+                    runCatching { c!!.inputStream.use { pump(it, out, seam, echo, restart, clock) } }
                     runCatching { c!!.disconnect() }
                     if (clientGone) return
                 }
@@ -143,24 +145,64 @@ class TsRelay(private val userAgent: () -> String, private val log: (String) -> 
 
         private var clientGone = false
 
-        private fun pump(input: InputStream, out: OutputStream, seam: TsSeam, echo: TsEcho) {
-            val buf = ByteArray(188 * 348)
-            while (!closed) {
-                val n = input.read(buf)
-                if (n < 0) return
-                val ready = seam.feed(buf, n)
-                if (ready > 0) try {
-                    if (seam.raw) out.write(seam.output, 0, ready)
-                    else {
-                        val m = echo.feed(seam.output, ready)
-                        if (m > 0) out.write(echo.output, 0, m)
+        private fun pump(
+            input: InputStream, out: OutputStream, seam: TsSeam, echo: TsEcho, restart: TsRestart, clock: TsClock
+        ) {
+            // La réception ne dépend pas du rythme de VLC : l'heure d'arrivée dit si le serveur renvoie du déjà vu
+            val queue = java.util.concurrent.LinkedBlockingQueue<Chunk>()
+            val room = java.util.concurrent.Semaphore(QUEUE)
+            val reader = Thread {
+                val buf = ByteArray(188 * 348)
+                try {
+                    while (!closed) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        if (n == 0) continue
+                        room.acquire(n)
+                        queue.put(Chunk(buf.copyOf(n), System.currentTimeMillis()))
                     }
-                } catch (e: Exception) {
-                    clientGone = true   // VLC a fermé
-                    throw e
+                } catch (_: Exception) {
+                } finally {
+                    queue.offer(Chunk(ByteArray(0), 0L))
                 }
             }
+            reader.isDaemon = true
+            reader.start()
+            try {
+                while (!closed) {
+                    val c = queue.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    if (c != null && c.data.isEmpty()) return
+                    if (c == null) restart.tick(System.currentTimeMillis())
+                    else {
+                        room.release(c.data.size)
+                        val ready = seam.feed(c.data, c.data.size)
+                        if (seam.raw) { send(out, seam.output, ready); continue }
+                        restart.feed(seam.output, ready, c.at)
+                    }
+                    if (restart.out.length == 0) continue
+                    val n = echo.feed(restart.out.data, restart.out.length)
+                    clock.fix(echo.output, n)
+                    send(out, echo.output, n)
+                }
+            } finally {
+                reader.interrupt()
+            }
         }
+
+        private fun send(out: OutputStream, data: ByteArray, n: Int) {
+            if (n > 0) try {
+                out.write(data, 0, n)
+            } catch (e: Exception) {
+                clientGone = true   // VLC a fermé
+                throw e
+            }
+        }
+    }
+
+    private class Chunk(val data: ByteArray, val at: Long)
+
+    private companion object {
+        const val QUEUE = 12_000_000    // octets en attente au maximum
     }
 }
 
@@ -239,17 +281,7 @@ class TsSeam(private val log: (String) -> Unit, private val now: () -> Long = Sy
         val pcr = clock(b, p)
         if (skipping) return keepWhileSkipping(pcr)
         if (pcr < 0) { since++; return true }
-        // Horloge qui saute sans coupure : le serveur a redémarré sa diffusion (TsEcho retire ce qui est en double)
-        if (last >= 0) {
-            val d = diff(pcr, last)
-            if (d < -HALF_SECOND && d > -MAX_BACK) {
-                // Même horloge qui revient en arrière : le serveur repasse le même morceau
-                log("Le serveur revient en arrière")
-                startSkip(5_000)
-                return keepWhileSkipping(pcr)
-            }
-            if (d < -HALF_SECOND || d > 5 * 90_000L) log("Le serveur a redémarré la chaîne")
-        }
+        // Une horloge qui saute sans coupure est traitée par TsRestart
         last = pcr; since = 0
         return true
     }
