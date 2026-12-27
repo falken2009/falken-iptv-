@@ -198,7 +198,38 @@ class ZapPlayerView(context: Context) : PlayerView(context) {
         }
     }
 
+    /// Carte « épisode suivant » affichée : OK = vrai, Retour = faux
+    var onCard: ((Boolean) -> Unit)? = null
+        set(value) {
+            if (value != null && field == null) hideController()
+            controllerAutoShow = value == null
+            field = value
+        }
+    private var cardKey = 0
+    /// Fin d'un épisode : ▼ passe au suivant
+    var onNext: (() -> Unit)? = null
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        val ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+        val down = event.action == KeyEvent.ACTION_DOWN
+        // La touche doit avoir été enfoncée pendant que la carte était là
+        if (cardKey == code && !down) { cardKey = 0; return true }
+        if (cardKey == code && event.repeatCount > 0) return true
+        onCard?.let { card ->
+            if (down && event.repeatCount == 0 && (ok || code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE)) {
+                cardKey = code
+                card(ok)
+                return true
+            }
+        }
+        onNext?.let { next ->
+            if (down && event.repeatCount == 0 && code == KeyEvent.KEYCODE_DPAD_DOWN && !isControllerFullyVisible) {
+                cardKey = code
+                next()
+                return true
+            }
+        }
         // Retour : quitte toujours la vidéo (le lecteur ne doit jamais garder cette touche)
         if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
             if (event.action == KeyEvent.ACTION_UP) onBack?.invoke()
@@ -307,6 +338,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         val key = playing.resumeKey ?: return
         vlcHolder[0]?.let { v ->
             if (useVlc) {
+                if (v.busy) return   // vidéo en train de changer : la position est encore celle d'avant
                 val length = v.player.length
                 if (length > 0) Prefs.saveProgress(key, v.player.time, length, playing)
                 return
@@ -321,6 +353,40 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         siblings = current.siblings, siblingIndex = index, autoNext = current.autoNext
     )
 
+    /// Épisodes de la série, quand on a repris depuis « Continuer à regarder » (sans la liste)
+    var queue by remember { mutableStateOf<List<PlayItem>>(emptyList()) }
+    /// Générique de fin : carte affichée, compte à rebours (si la série est connue), fin d'épisode proche
+    var creditsOn by remember { mutableStateOf(false) }
+    var creditsLeft by remember { mutableIntStateOf(-1) }
+    var creditsDismissed by remember { mutableStateOf(false) }
+    var nearEnd by remember { mutableStateOf(false) }
+
+    /// Épisode qui suit celui en cours, ou null
+    fun nextEpisode(): PlayItem? {
+        val now = latest
+        if (now.live || !Premium.active) return null
+        val list = if (now.autoNext) now.siblings else queue
+        val i = if (now.autoNext) now.siblingIndex else list.indexOfFirst { it.resumeKey == now.resumeKey }
+        if (i < 0 || i + 1 >= list.size) return null
+        val next = list[i + 1]
+        return next.copy(
+            siblings = list, siblingIndex = i + 1, autoNext = true,
+            startAt = next.resumeKey?.let { Prefs.progress(it)?.position }
+        )
+    }
+
+    fun seriesKey(p: PlayItem) = p.seriesId ?: p.title.substringBefore(" · ")
+
+    /// Temps restant et durée de la vidéo en cours (ms), ou null
+    fun timeLeft(): Pair<Long, Long>? {
+        val v = vlcHolder[0]
+        val (pos, len) = if (useVlc) {
+            if (v == null || v.busy) return null
+            v.player.time to v.player.length
+        } else player.currentPosition to player.duration
+        return if (len > 0 && pos >= 0) (len - pos) to len else null
+    }
+
     fun show(text: String) {
         banner = text
         bannerTick++
@@ -330,7 +396,20 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         saveProgress()
         upNext = null
         error = null
+        creditsOn = false
+        creditsDismissed = false
+        nearEnd = false
         current = next
+    }
+
+    /// Passe à l'épisode suivant pendant le générique ; `learn` : retient où le générique commence
+    fun skipToNext(learn: Boolean) {
+        val next = nextEpisode() ?: return
+        val now = latest
+        if (learn) timeLeft()?.let { (left, _) -> if (left > 5_000) Prefs.learnCredits(seriesKey(now), left) }
+        play(next)
+        now.resumeKey?.let { Prefs.markWatched(it) }
+        show("▶ ${next.title}")
     }
 
     var retries by remember { mutableIntStateOf(0) }
@@ -481,8 +560,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                     val now = latest
                     when {
                         now.live -> retry("flux coupé") // un direct ne se termine pas : le flux a coupé
-                        now.autoNext && Premium.active && now.siblingIndex + 1 < now.siblings.size -> upNext = now.siblings[now.siblingIndex + 1]
-                            .copy(siblings = now.siblings, siblingIndex = now.siblingIndex + 1, autoNext = true)
+                        nextEpisode() != null -> { creditsOn = false; upNext = nextEpisode() }
                         else -> onExit()
                     }
                 }
@@ -699,10 +777,10 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                 if (state != Player.STATE_ENDED) return
                 saveProgress()
                 val now = latest
-                if (now.autoNext && Premium.active && now.siblingIndex + 1 < now.siblings.size) {
-                    upNext = now.siblings[now.siblingIndex + 1].copy(
-                        siblings = now.siblings, siblingIndex = now.siblingIndex + 1, autoNext = true
-                    )
+                val next = nextEpisode()
+                if (next != null) {
+                    creditsOn = false
+                    upNext = next
                 } else if (!now.live) {
                     onExit()
                 }
@@ -812,6 +890,72 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             countdown--
         }
         play(next)
+    }
+
+    // Repris depuis « Continuer à regarder » : on retrouve la liste des épisodes de la série
+    LaunchedEffect(current.resumeKey) {
+        val now = current
+        val id = now.seriesId ?: return@LaunchedEffect
+        if (now.autoNext || queue.any { it.resumeKey == now.resumeKey }) return@LaunchedEffect
+        val api = Session.api ?: return@LaunchedEffect
+        runCatching {
+            val info = api.seriesInfo(id)
+            val season = info.seasons.entries.firstOrNull { (_, l) -> l.any { "episode-${it.id}" == now.resumeKey } }?.key
+            if (season != null) queue = episodeQueue(api, id, now.title.substringBefore(" · "), now.image, info, season)
+        }
+    }
+
+    // Générique de fin : le serveur ne dit pas où il commence. Première fois : la carte s'affiche dans la dernière
+    // minute, ou on appuie sur ▼ dès le générique. L'appli retient sa durée, et enchaîne seule aux épisodes suivants.
+    LaunchedEffect(current) {
+        creditsOn = false
+        creditsLeft = -1
+        creditsDismissed = false
+        nearEnd = false
+        if (current.live || current.replay || !Prefs.skipCredits) return@LaunchedEffect
+        var hinted = false
+        while (true) {
+            delay(1_000)
+            if (upNext != null || error != null || nextEpisode() == null) { creditsOn = false; nearEnd = false; continue }
+            val (left, length) = timeLeft() ?: continue
+            if (length < 5 * 60_000) continue
+            val window = minOf(6 * 60_000L, length / 6)
+            nearEnd = left in 1_000..window
+            val known = Prefs.credits(seriesKey(current))?.takeIf { it <= window }
+            val start = known ?: if (length >= 15 * 60_000) 60_000L else 30_000L
+            if (nearEnd && known == null && !hinted) {
+                hinted = true
+                show("Au générique : appuie sur ▼ pour l'épisode suivant")
+            }
+            if (left > start) {
+                // Pas encore au générique, ou retour en arrière
+                creditsOn = false
+                if (left > start + 5_000) creditsDismissed = false
+                continue
+            }
+            if (left <= 0 || creditsDismissed) continue
+            if (!creditsOn) {
+                creditsOn = true
+                creditsLeft = if (known != null) 10 else -1
+                continue
+            }
+            val running = if (useVlc) vlcHolder[0]?.player?.isPlaying == true else player.isPlaying
+            if (creditsLeft > 0 && running) {
+                creditsLeft--
+                if (creditsLeft == 0) { skipToNext(learn = false); return@LaunchedEffect }
+            }
+        }
+    }
+
+    /// Carte affichée : OK = épisode suivant ; Retour = voir le générique (ou quitter si l'épisode est fini)
+    fun card(ok: Boolean) {
+        val ended = upNext
+        when {
+            ended != null && ok -> play(ended)
+            ended != null -> { upNext = null; onExit() }
+            ok -> skipToNext(learn = Prefs.credits(seriesKey(current)) == null)
+            else -> { creditsOn = false; creditsDismissed = true }
+        }
     }
 
     // Minuteur de veille
@@ -956,12 +1100,17 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                 update = { view ->
                     view.onKey = { code ->
                         val engine = vlcHolder[0]
-                        when (code) {
+                        val cardShown = upNext != null || creditsOn
+                        val okKey = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                        if (cardShown && (okKey || code == KeyEvent.KEYCODE_BACK)) { card(okKey); true }
+                        else when (code) {
                             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
                                 if (canZap) zapBy(-1) else if (current.replay) skipBy(-SKIP_MS); true
                             }
                             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                                if (canZap) zapBy(1) else if (current.replay) skipBy(SKIP_MS); true
+                                if (canZap) zapBy(1) else if (current.replay) skipBy(SKIP_MS)
+                                else if (nearEnd) skipToNext(learn = !creditsOn || creditsLeft < 0)
+                                true
                             }
                             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                                 engine?.player?.let { p ->
@@ -1030,6 +1179,8 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                     onExit()
                 }
                 view.onControllerVisible = { controlsVisible = it }
+                view.onCard = if (upNext != null || creditsOn) { ok -> card(ok) } else null
+                view.onNext = if (nearEnd && upNext == null) { { skipToNext(learn = !creditsOn || creditsLeft < 0) } } else null
                 view.onRestart = if (canRestart) { { restartProgramme() } } else null
                 view.onSkip = if (current.replay) { delta -> skipBy(delta) } else null
                 view.onZap = if (canZap) { delta ->
@@ -1077,27 +1228,28 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             ChannelInfoBar(current, programmes, lifted = controlsVisible && !useVlc)
         }
 
-        upNext?.let { next ->
+        val cardNext = upNext ?: if (creditsOn) nextEpisode() else null
+        cardNext?.let { next ->
+            val seconds = if (upNext != null) countdown else creditsLeft
             Column(
                 Modifier
                     .align(Alignment.BottomEnd)
                     .padding(32.dp)
-                    .width(340.dp)
+                    .width(360.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xE6000000))
                     .border(2.dp, KingRed, RoundedCornerShape(14.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Épisode suivant dans $countdown s", color = Muted, fontSize = 13.sp)
+                Text(if (seconds >= 0) "Épisode suivant dans $seconds s" else "Épisode suivant", color = Muted, fontSize = 13.sp)
                 Text(next.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ButtonTile("▶ Lire maintenant") { play(next) }
-                    ButtonTile("Annuler", primary = false) {
-                        upNext = null
-                        onExit()
-                    }
-                }
+                Text(
+                    "OK : lire maintenant",
+                    fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(KingRed).padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+                Text(if (upNext != null) "Retour : quitter" else "Retour : voir le générique", color = Muted, fontSize = 13.sp)
             }
         }
 

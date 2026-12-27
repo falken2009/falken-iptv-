@@ -521,6 +521,15 @@ fun SettingsScreen(onLogout: () -> Unit, onSwitch: (Prefs.Subscription) -> Unit,
                 surLaDerniere = !surLaDerniere
                 Prefs.startOnLastChannel = surLaDerniere
             }
+            // Séries : épisode suivant dès le générique de fin
+            var generique by remember { mutableStateOf(Prefs.skipCredits) }
+            ButtonTile(
+                (if (generique) "☑" else "☐") + "  Séries : passer le générique de fin",
+                Modifier.fillMaxWidth(), primary = false
+            ) {
+                generique = !generique
+                Prefs.skipCredits = generique
+            }
             // Lecteur des chaînes en direct
             var directVlc by remember { mutableStateOf(Prefs.liveWithVlc) }
             ButtonTile(

@@ -191,7 +191,7 @@ fun ContinueRow(nav: Navigator, title: String = "Continuer à regarder", started
                 FocusCard(
                     onClick = {
                         val url = p.url ?: return@FocusCard
-                        nav.go(Screen.Play(PlayItem(p.title ?: "Reprise", url, resumeKey = p.key, startAt = p.position, image = p.image)))
+                        nav.go(Screen.Play(PlayItem(p.title ?: "Reprise", url, resumeKey = p.key, startAt = p.position, image = p.image, seriesId = p.seriesId)))
                     },
                     modifier = Modifier.width(260.dp).height(96.dp),
                     focusedScale = 1.06f,

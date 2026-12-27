@@ -132,7 +132,9 @@ data class PlayItem(
     /// Programme en replay : haut/bas sautent 2 minutes (pour passer les pubs)
     val replay: Boolean = false,
     /// De quoi relancer le replay quelques minutes plus loin (voir Api.replayUrlFrom)
-    val replayInfo: ReplayInfo? = null
+    val replayInfo: ReplayInfo? = null,
+    /// Épisode : sa série (épisode suivant, durée du générique)
+    val seriesId: String? = null
 )
 
 /// Position d'un replay dans le programme : le serveur ne sait pas « sauter » dans le flux,

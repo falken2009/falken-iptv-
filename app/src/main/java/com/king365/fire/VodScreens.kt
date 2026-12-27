@@ -632,14 +632,8 @@ fun SeriesDetailScreen(nav: Navigator, series: SeriesItem) {
                                 Box(if (e == episodes.first()) Modifier.focusRequester(first) else Modifier) {
                                     EpisodeRow(e) { _ ->
                                         val api = Session.api ?: return@EpisodeRow
-                                        // L'épisode choisi suivi du reste de la saison (lecture enchaînée)
-                                        val queue = episodes.map { ep ->
-                                            val k = "episode-${ep.id}"
-                                            PlayItem(
-                                                "${series.name} · ${ep.title}", api.episodeUrl(ep), resumeKey = k,
-                                                startAt = Prefs.progress(k)?.position, image = ep.image ?: i.cover ?: series.cover
-                                            )
-                                        }
+                                        // L'épisode choisi suivi du reste de la série (lecture enchaînée)
+                                        val queue = episodeQueue(api, series.id, series.name, series.cover, i, season)
                                         val index = episodes.indexOf(e)
                                         nav.go(Screen.Play(queue[index].copy(siblings = queue, siblingIndex = index, autoNext = true)))
                                     }
@@ -650,6 +644,19 @@ fun SeriesDetailScreen(nav: Navigator, series: SeriesItem) {
                 }
             }
         }
+    }
+}
+
+/// Épisodes d'une saison, puis ceux des saisons suivantes : la lecture s'enchaîne d'une saison à l'autre
+fun episodeQueue(api: XtreamApi, seriesId: String, name: String, cover: String?, info: SeriesInfo, season: Int): List<PlayItem> {
+    val list = (info.seasons[season] ?: emptyList()) +
+        if (season > 0) info.seasons.filterKeys { it > season }.toSortedMap().values.flatten() else emptyList()
+    return list.map { ep ->
+        val k = "episode-${ep.id}"
+        PlayItem(
+            "$name · ${ep.title}", api.episodeUrl(ep), resumeKey = k,
+            startAt = Prefs.progress(k)?.position, image = ep.image ?: info.cover ?: cover, seriesId = seriesId
+        )
     }
 }
 

@@ -184,7 +184,8 @@ object Prefs {
         val duration: Long,
         val title: String?,
         val image: String?,
-        val url: String?
+        val url: String?,
+        val seriesId: String? = null
     ) {
         val fraction: Float get() = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
     }
@@ -198,7 +199,7 @@ object Prefs {
 
     private fun toProgress(key: String, o: JSONObject) = Progress(
         key, o.optLong("p"), o.optLong("d"),
-        o.str("n"), o.str("i"), o.str("u")
+        o.str("n"), o.str("i"), o.str("u"), o.str("s")
     )
 
     fun progress(key: String): Progress? {
@@ -233,7 +234,8 @@ object Prefs {
                 .put("p", position).put("d", duration).put("t", System.currentTimeMillis())
                 .put("n", item?.title ?: old?.str("n"))
                 .put("i", item?.image ?: old?.str("i"))
-                .put("u", item?.url ?: old?.str("u")))
+                .put("u", item?.url ?: old?.str("u"))
+                .put("s", item?.seriesId ?: old?.str("s")))
         }
         // Garde les 300 plus récents
         if (all.length() > 300) {
@@ -243,6 +245,30 @@ object Prefs {
         }
         sp.edit().putString(pkey("progress"), all.toString()).apply()
         progressTick++
+    }
+
+    /// Épisode terminé (passé au générique) : marqué « vu », il quitte la rangée « Reprendre »
+    fun markWatched(key: String) {
+        val watched = (sp.getStringSet(pkey("watched"), emptySet()) ?: emptySet()) + key
+        sp.edit().putStringSet(pkey("watched"), watched).apply()
+        clearProgress(key)
+    }
+
+    // ---------- Générique de fin des séries ----------
+
+    /// Proposer l'épisode suivant dès le générique
+    var skipCredits: Boolean
+        get() = sp.getBoolean("skipCredits", true)
+        set(v) = sp.edit().putBoolean("skipCredits", v).apply()
+
+    private fun creditsJson(): JSONObject =
+        runCatching { JSONObject(sp.getString("credits", "{}") ?: "{}") }.getOrDefault(JSONObject())
+
+    /// Durée du générique de cette série (ms avant la fin), apprise quand on passe à l'épisode suivant
+    fun credits(series: String): Long? = creditsJson().optLong(series, 0L).takeIf { it > 0 }
+
+    fun learnCredits(series: String, ms: Long) {
+        sp.edit().putString("credits", creditsJson().put(series, ms).toString()).apply()
     }
 
     fun clearProgress(key: String) {
