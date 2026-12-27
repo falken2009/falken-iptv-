@@ -30,6 +30,20 @@ class VlcEngine(context: Context) {
     @Volatile private var released = false
     @Volatile private var generation = 0
 
+    /// Chaînes en direct : relais qui saute ce que le serveur renvoie en double après une coupure
+    @Volatile private var relay: TsRelay? = null
+
+    /// Lien à ouvrir : celui du relais pour un direct en .ts, sinon le lien lui-même
+    private fun through(url: String, live: Boolean): String {
+        val last = url.substringBefore('?').substringAfterLast('/')
+        val ts = last.endsWith(".ts", ignoreCase = true) || (last.isNotEmpty() && last.all { it.isDigit() })
+        if (!live || !ts || !url.startsWith("http", ignoreCase = true)) return url
+        return runCatching {
+            val r = relay ?: TsRelay({ Http.userAgent }, { Journal.log(it) }).also { relay = it }
+            r.open(url)
+        }.getOrElse { Journal.log("Relais indisponible"); url }
+    }
+
     /// live : VLC ne doit pas rouvrir le flux tout seul après une coupure. Il le faisait en silence, et le
     /// serveur renvoyait les dernières secondes (la même pub plusieurs fois) : c'est l'appli qui s'en charge.
     fun play(url: String, startAtMs: Long? = null, live: Boolean = true) {
@@ -41,7 +55,9 @@ class VlcEngine(context: Context) {
             if (released || gen != generation) { busy = false; return@execute }
             runCatching {
                 player.stop()
-                val media = Media(libVlc, Uri.parse(url))
+                // Après l'arrêt de VLC : la connexion au serveur se ferme avant d'ouvrir la suivante
+                relay?.close()
+                val media = Media(libVlc, Uri.parse(through(url, live)))
                 media.setHWDecoderEnabled(true, false)
                 media.addOption(":http-user-agent=${Http.userAgent}")
                 media.addOption(if (live) ":no-http-reconnect" else ":http-reconnect")
@@ -62,6 +78,7 @@ class VlcEngine(context: Context) {
         busy = true
         worker.execute {
             if (!released) runCatching { player.stop() }
+            relay?.close()
             busy = false
         }
     }
@@ -107,8 +124,9 @@ class VlcEngine(context: Context) {
         runCatching { player.detachViews() }
         released = true
         worker.execute {
+            runCatching { player.stop() }
+            relay?.release()
             runCatching {
-                player.stop()
                 player.release()
                 libVlc.release()
             }

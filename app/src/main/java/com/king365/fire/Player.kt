@@ -412,7 +412,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         var stableSince = 0L
         /// Lien réellement ouvert (la chaîne, ou son autre format)
         val hls = if (current.live) LiveFormat.alternate(current.url)?.takeIf { ".m3u8" in it } else null
-        var vlcUrl = if (hls != null && LiveFormat.steadyWithHls(current.url)) hls else current.url
+        var vlcUrl = current.url
         /// Coupures du serveur pendant une lecture qui marchait
         val cuts = ArrayList<Long>()
 
@@ -423,19 +423,16 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             val wasStable = stableSince != 0L && System.currentTimeMillis() - stableSince > 30_000
             stableSince = 0L
             Journal.log("VLC relance : $reason (${if (".m3u8" in vlcUrl) "HLS" else "TS"})")
-            // Flux TS coupé à répétition : à chaque réouverture le serveur renvoie du déjà vu. En HLS, les
-            // morceaux sont numérotés et VLC reprend au bon endroit : on y passe, une seule fois.
+            // Les coupures courtes sont recollées par le relais (TsRelay). On n'arrive ici que s'il a abandonné :
+            // à la deuxième fois, on passe en HLS.
             if (wasStable) {
                 val t = System.currentTimeMillis()
                 cuts.removeAll { t - it > 10 * 60_000 }
                 cuts.add(t)
                 if (hls != null && vlcUrl != hls && cuts.size >= 2) {
                     vlcUrl = hls
-                    LiveFormat.rememberHls(now.url)
                     Journal.log("Coupures répétées : passage en HLS")
                 }
-            } else if (hls != null && vlcUrl == hls) {
-                LiveFormat.forgetHls(now.url)   // le HLS ne marche pas sur cette chaîne
             }
             failures++
             if (vlcRetries >= 3 || (now.live && failures >= 4)) {
@@ -529,7 +526,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                     // (petits blocages au passage des pubs), et on espace les relances
                     val settled = nowMs - stableSince > 60_000
                     reconnects.removeAll { nowMs - it > 10 * 60_000 }
-                    val allowed = !settled || (frozenFor >= 15 && nowMs - lastReconnect > 45_000 && reconnects.size < 3)
+                    val allowed = !settled || (frozenFor >= 25 && nowMs - lastReconnect > 45_000 && reconnects.size < 3)
                     if (frozenFor >= 8 && allowed) {
                         frozenFor = 0; frozenPictures = -1
                         if (settled) { lastReconnect = nowMs; reconnects.add(nowMs) }
