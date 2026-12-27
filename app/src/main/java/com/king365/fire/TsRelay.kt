@@ -119,12 +119,13 @@ class TsRelay(private val userAgent: () -> String, private val log: (String) -> 
             out.write("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n".toByteArray())
 
             val seam = TsSeam(log)
+            val echo = TsEcho(log)
             var c = first
             var fails = 0
             while (!closed) {
                 val before = seam.sent
                 if (c != null) {
-                    runCatching { c!!.inputStream.use { pump(it, out, seam) } }
+                    runCatching { c!!.inputStream.use { pump(it, out, seam, echo) } }
                     runCatching { c!!.disconnect() }
                     if (clientGone) return
                 }
@@ -142,14 +143,18 @@ class TsRelay(private val userAgent: () -> String, private val log: (String) -> 
 
         private var clientGone = false
 
-        private fun pump(input: InputStream, out: OutputStream, seam: TsSeam) {
+        private fun pump(input: InputStream, out: OutputStream, seam: TsSeam, echo: TsEcho) {
             val buf = ByteArray(188 * 348)
             while (!closed) {
                 val n = input.read(buf)
                 if (n < 0) return
                 val ready = seam.feed(buf, n)
                 if (ready > 0) try {
-                    out.write(seam.output, 0, ready)
+                    if (seam.raw) out.write(seam.output, 0, ready)
+                    else {
+                        val m = echo.feed(seam.output, ready)
+                        if (m > 0) out.write(echo.output, 0, m)
+                    }
                 } catch (e: Exception) {
                     clientGone = true   // VLC a fermé
                     throw e
@@ -172,7 +177,8 @@ class TsSeam(private val log: (String) -> Unit, private val now: () -> Long = Sy
     private var pcrPid = -1
     private var last = -1L          // dernière horloge envoyée (90 kHz)
     private var since = 0           // paquets envoyés depuis cette horloge
-    private var raw = false         // ce n'est pas du TS : on ne touche à rien
+    var raw = false                 // ce n'est pas du TS : on ne touche à rien
+        private set
 
     private var skipping = false
     private var skipStart = 0L
@@ -233,11 +239,16 @@ class TsSeam(private val log: (String) -> Unit, private val now: () -> Long = Sy
         val pcr = clock(b, p)
         if (skipping) return keepWhileSkipping(pcr)
         if (pcr < 0) { since++; return true }
-        val d = if (last < 0) 0L else diff(pcr, last)
-        if (last >= 0 && d < -HALF_SECOND && d > -MAX_BACK) {
-            // Retour en arrière sans coupure : le serveur repasse le même morceau
-            startSkip(5_000)
-            return keepWhileSkipping(pcr)
+        // Horloge qui saute sans coupure : le serveur a redémarré sa diffusion (TsEcho retire ce qui est en double)
+        if (last >= 0) {
+            val d = diff(pcr, last)
+            if (d < -HALF_SECOND && d > -MAX_BACK) {
+                // Même horloge qui revient en arrière : le serveur repasse le même morceau
+                log("Le serveur revient en arrière")
+                startSkip(5_000)
+                return keepWhileSkipping(pcr)
+            }
+            if (d < -HALF_SECOND || d > 5 * 90_000L) log("Le serveur a redémarré la chaîne")
         }
         last = pcr; since = 0
         return true
