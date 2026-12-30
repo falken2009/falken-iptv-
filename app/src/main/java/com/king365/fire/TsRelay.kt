@@ -142,11 +142,19 @@ class TsRelay(private val userAgent: () -> String, private val log: (String) -> 
         }
 
         private var clientGone = false
+        private var lastGap = 0L
 
         private fun pump(input: InputStream, out: OutputStream, seam: TsSeam, echo: TsEcho) {
             val buf = ByteArray(188 * 348)
             while (!closed) {
+                val asked = System.currentTimeMillis()
                 val n = input.read(buf)
+                val waited = System.currentTimeMillis() - asked
+                // Rien reçu du serveur : l'image va sauter (une ligne toutes les 20 s au plus)
+                if (waited > 1_200 && asked - lastGap > 20_000 && !closed) {
+                    lastGap = asked
+                    log("Rien reçu du serveur pendant ${waited / 1000},${waited % 1000 / 100} s")
+                }
                 if (n < 0) return
                 val ready = seam.feed(buf, n)
                 if (ready > 0) try {
@@ -242,12 +250,7 @@ class TsSeam(private val log: (String) -> Unit, private val now: () -> Long = Sy
         // Horloge qui saute sans coupure : le serveur a redémarré sa diffusion (TsEcho retire ce qui est en double)
         if (last >= 0) {
             val d = diff(pcr, last)
-            if (d < -HALF_SECOND && d > -MAX_BACK) {
-                // Même horloge qui revient en arrière : le serveur repasse le même morceau
-                log("Le serveur revient en arrière")
-                startSkip(5_000)
-                return keepWhileSkipping(pcr)
-            }
+            // On ne jette rien ici : après un redémarrage, l'horloge ne dit pas si les images sont nouvelles
             if (d < -HALF_SECOND || d > 5 * 90_000L) log("Le serveur a redémarré la chaîne")
         }
         last = pcr; since = 0
