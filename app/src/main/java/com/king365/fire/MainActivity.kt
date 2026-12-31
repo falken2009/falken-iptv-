@@ -33,8 +33,10 @@ class MainActivity : ComponentActivity() {
         Journal.init(this)?.let { last ->
             android.widget.Toast.makeText(this, "Fermeture inattendue. Dernières actions : $last".take(300), android.widget.Toast.LENGTH_LONG).show()
         }
+        Journal.noteLastExit(this)
         if (crashFile.exists()) {
             val first = runCatching { crashFile.readLines().take(2).joinToString(" ") }.getOrDefault("")
+            Journal.log("Erreur : ${first.take(150)}")
             android.widget.Toast.makeText(this, "L'appli s'est fermée la dernière fois : $first".take(300), android.widget.Toast.LENGTH_LONG).show()
             crashFile.renameTo(java.io.File(filesDir, "plantage-precedent.txt"))
         }
@@ -133,9 +135,18 @@ class Navigator {
             else -> null
         }
         if (premiumReason != null && !Premium.require(premiumReason)) return
+        // OK appuyé deux fois de suite : on n'ouvre pas deux fois le même genre d'écran
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastGo < 600 && screen::class == current::class) return
+        lastGo = now
         stack.add(screen)
         ids.add(nextId++)
     }
+
+    private var lastGo = 0L
+
+    /// Ferme cet écran-là, une seule fois (un double appui sur Retour en fermait deux)
+    fun close(screen: Screen) { if (current === screen) back() }
 
     fun back() {
         if (stack.size > 1) {
@@ -187,9 +198,16 @@ fun AppRoot() {
             // Sur l'accueil : Retour deux fois de suite pour quitter l'appli
             val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
             var lastBack by remember { mutableStateOf(0L) }
+            var homeSince by remember { mutableStateOf(0L) }
+            LaunchedEffect(nav.canGoBack) { homeSince = System.currentTimeMillis(); lastBack = 0L }
             BackHandler(enabled = !nav.canGoBack) {
                 val now = System.currentTimeMillis()
-                if (now - lastBack < 2500) activity?.finishAffinity()
+                // Retour appuyé en rafale pour revenir à l'accueil : ne doit pas fermer l'appli.
+                // Il faut deux appuis bien séparés, une fois l'accueil affiché.
+                val pause = now - lastBack
+                if (now - homeSince < 1_000 || pause < 500) {
+                    if (lastBack != 0L) lastBack = now
+                } else if (pause < 3_000) activity?.finishAffinity()
                 else {
                     lastBack = now
                     activity?.let { android.widget.Toast.makeText(it, "Appuie encore sur Retour pour quitter", android.widget.Toast.LENGTH_SHORT).show() }
@@ -233,7 +251,7 @@ fun AppRoot() {
                     is Screen.MovieDetail -> MovieDetailScreen(nav, screen.movie)
                     is Screen.SeriesGrid -> SeriesGridScreen(nav, screen.category)
                     is Screen.SeriesDetail -> SeriesDetailScreen(nav, screen.series)
-                    is Screen.Play -> PlayerScreen(screen.item, onExit = { nav.back() })
+                    is Screen.Play -> PlayerScreen(screen.item, onExit = { nav.close(screen) })
                 }
             }
         }

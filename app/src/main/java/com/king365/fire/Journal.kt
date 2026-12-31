@@ -28,6 +28,26 @@ object Journal {
         return if (crashed && previous.isNotEmpty()) previous.takeLast(3).joinToString(" | ") else null
     }
 
+    /// Raison donnée par Android à la dernière fermeture (Fire OS 8 et plus)
+    fun noteLastExit(context: Context) {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val e = am.getHistoricalProcessExitReasons(null, 0, 1).firstOrNull() ?: return
+            val prefs = context.getSharedPreferences("fermetures", Context.MODE_PRIVATE)
+            if (prefs.getLong("vue", 0L) == e.timestamp) return
+            prefs.edit().putLong("vue", e.timestamp).apply()
+            val why = when (e.reason) {
+                android.app.ApplicationExitInfo.REASON_ANR -> "appli bloquée"
+                android.app.ApplicationExitInfo.REASON_CRASH -> "erreur de l'appli"
+                android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "plantage de VLC"
+                android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "mémoire pleine"
+                else -> return
+            }
+            log("Fermeture à ${fmt.format(Date(e.timestamp))} : $why ${e.description?.take(80) ?: ""}")
+        }
+    }
+
     fun running(on: Boolean) {
         runCatching { if (on) flag?.writeText("1") else flag?.delete() }
     }

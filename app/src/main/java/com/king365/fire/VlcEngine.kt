@@ -51,6 +51,7 @@ class VlcEngine(context: Context) {
     /// live : VLC ne doit pas rouvrir le flux tout seul après une coupure. Il le faisait en silence, et le
     /// serveur renvoyait les dernières secondes (la même pub plusieurs fois) : c'est l'appli qui s'en charge.
     fun play(url: String, startAtMs: Long? = null, live: Boolean = true) {
+        if (released) return   // touche appuyée pendant la fermeture du lecteur : plantait
         val gen = ++generation
         busy = true
         Journal.log("VLC ouvre ${url.substringBefore('?').substringAfterLast('/').take(30)}")
@@ -82,7 +83,11 @@ class VlcEngine(context: Context) {
         }
     }
 
+    /// VLC peut répondre tout de suite (ni en train de changer de vidéo, ni fermé)
+    val ready: Boolean get() = !busy && !released
+
     fun stop() {
+        if (released) return
         busy = true
         worker.execute {
             if (!released) runCatching { player.stop() }
@@ -148,6 +153,7 @@ class VlcEngine(context: Context) {
     }.getOrDefault(false)
 
     fun release() {
+        if (released) return
         runCatching { player.setEventListener(null) }
         runCatching { player.detachViews() }
         released = true

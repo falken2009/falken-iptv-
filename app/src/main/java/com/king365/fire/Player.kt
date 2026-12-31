@@ -1071,6 +1071,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
     /// Replay : saute 2 minutes (bas = en avant pour passer la pub, haut = retour en arrière)
     fun skipBy(delta: Long) {
         val engine = vlcHolder[0]
+        if (useVlc && engine?.ready != true) return
         val info = current.replayInfo
         if (info != null) {
             // Le flux du replay n'est pas « sautable » : le lecteur devait tout relire jusqu'à la
@@ -1194,7 +1195,12 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                         val engine = vlcHolder[0]
                         val cardShown = upNext != null || creditsOn
                         val okKey = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
-                        if (cardShown && (okKey || code == KeyEvent.KEYCODE_BACK)) { card(okKey); true }
+                        // VLC change de vidéo : l'interroger bloquait l'appli, qui finissait par se fermer
+                        val needsVlc = okKey || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
+                            code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ||
+                            code == KeyEvent.KEYCODE_MEDIA_REWIND || (code == KeyEvent.KEYCODE_DPAD_LEFT && !canRestart)
+                        if (needsVlc && !cardShown && engine?.ready != true) true
+                        else if (cardShown && (okKey || code == KeyEvent.KEYCODE_BACK)) { card(okKey); true }
                         else when (code) {
                             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
                                 if (canZap) zapBy(-1) else if (current.replay) skipBy(-SKIP_MS); true
@@ -1247,7 +1253,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                         }
                     }
                 },
-                onRelease = { vlcHolder[0]?.player?.detachViews() },
+                onRelease = { runCatching { vlcHolder[0]?.player?.detachViews() } },
                 modifier = Modifier.fillMaxSize()
             )
         } else AndroidView(
