@@ -48,6 +48,41 @@ object Journal {
         }
     }
 
+    /// Chaîne en cours, gardée jusqu'à sa fermeture normale : si l'appli s'est fermée pendant, on la reconnaît au
+    /// lancement suivant et on ouvre cette chaîne autrement
+    object Garde {
+        private var prefs: android.content.SharedPreferences? = null
+        private fun key(url: String) = "n-" + url.substringBefore('?').substringAfterLast('/')
+
+        fun init(context: Context, crashed: Boolean) {
+            val p = context.getSharedPreferences("garde", Context.MODE_PRIVATE)
+            prefs = p
+            val url = p.getString("chaine", null) ?: return
+            p.edit().remove("chaine").apply()
+            if (!crashed) return
+            val n = p.getInt(key(url), 0) + 1
+            p.edit().putInt(key(url), n).apply()
+            log("Fermée pendant la chaîne ${key(url).drop(2)} ($n fois)")
+        }
+        fun open(url: String) { prefs?.edit()?.putString("chaine", url)?.apply() }
+        fun close() { prefs?.edit()?.remove("chaine")?.apply() }
+        /// Lue plusieurs minutes sans souci : on oublie les fermetures
+        fun fine(url: String) { if (crashes(url) > 0) prefs?.edit()?.remove(key(url))?.apply() }
+        fun crashes(url: String): Int = prefs?.getInt(key(url), 0) ?: 0
+    }
+
+    private var memoryAt = 0L
+    /// Note quand la mémoire de l'appli est presque pleine (une ligne toutes les 5 min au plus)
+    fun checkMemory() {
+        val r = Runtime.getRuntime()
+        val used = r.totalMemory() - r.freeMemory()
+        val now = System.currentTimeMillis()
+        if (used > r.maxMemory() * 0.85 && now - memoryAt > 300_000) {
+            memoryAt = now
+            log("Mémoire presque pleine : ${used / 1_048_576} sur ${r.maxMemory() / 1_048_576} Mo")
+        }
+    }
+
     fun running(on: Boolean) {
         runCatching { if (on) flag?.writeText("1") else flag?.delete() }
     }

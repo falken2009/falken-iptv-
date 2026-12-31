@@ -2,8 +2,6 @@ package com.king365.fire
 
 import android.content.Context
 import android.util.Xml
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -51,47 +49,95 @@ object XmlTv {
     private var historyFile: File? = null
 
     fun init(context: Context) {
-        historyFile = File(context.filesDir, "guide-historique.json")
+        historyFile = File(context.filesDir, "guide-historique.txt")
     }
 
-    private fun readHistory(): Map<String, List<Programme>> = runCatching {
-        val f = historyFile?.takeIf { it.exists() } ?: return emptyMap()
-        val root = JSONObject(f.readText())
-        root.keys().asSequence().associateWith { id ->
-            val arr = root.getJSONArray(id)
-            (0 until arr.length()).map { i ->
-                val p = arr.getJSONArray(i)
-                Programme(
-                    title = p.getString(2), desc = p.optString(3).ifEmpty { null },
-                    start = p.getLong(0), stop = p.getLong(1), serverStart = p.getString(4), hasArchive = true
-                )
-            }
-        }
-    }.getOrDefault(emptyMap())
+    /// Mémoire : le guide gardait 15 jours et tous les résumés de toutes les chaînes, et grossissait chaque jour.
+    /// Les petites clés Fire TV n'avaient plus de place et l'appli se fermait pendant une chaîne.
+    private const val MAX_PROGRAMMES = 60_000
+    private const val MAX_DESC = 300
 
-    private fun writeHistory(data: Map<String, List<Programme>>) {
+    /// Résumé utile : émissions en cours ou à venir dans la journée
+    private fun usefulDesc(desc: String?, start: Long, stop: Long, now: Long): String? =
+        if (desc != null && stop > now - 2 * 3_600_000L && start < now + 24 * 3_600_000L) desc.take(MAX_DESC) else null
+
+    /// Une ligne par émission passée : chaîne, début, fin, heure du serveur, titre
+    private fun oldLine(line: String): Pair<String, Programme>? {
+        val f = line.split('\t')
+        if (f.size < 5) return null
+        return f[0] to Programme(f[4], null, f[1].toLongOrNull() ?: return null, f[2].toLongOrNull() ?: return null, f[3], true)
+    }
+
+    /// Lit l'historique au fil de l'eau (jamais tout le fichier en mémoire)
+    private fun readHistory(accept: (String, Programme) -> Unit) {
         val f = historyFile ?: return
-        runCatching {
-            val root = JSONObject()
-            for ((id, list) in data) {
-                val arr = JSONArray()
-                for (p in list) arr.put(JSONArray().put(p.start).put(p.stop).put(p.title).put(p.desc?.take(300) ?: "").put(p.serverStart))
-                root.put(id, arr)
+        if (f.exists()) runCatching {
+            f.bufferedReader().useLines { lines -> lines.forEach { l -> oldLine(l)?.let { (id, p) -> accept(id, p) } } }
+        }
+        // Ancien format : repris une fois, puis supprimé
+        val old = File(f.parentFile, "guide-historique.json")
+        if (old.exists()) {
+            runCatching {
+                android.util.JsonReader(old.bufferedReader()).use { j ->
+                    j.beginObject()
+                    while (j.hasNext()) {
+                        val id = j.nextName()
+                        j.beginArray()
+                        while (j.hasNext()) {
+                            j.beginArray()
+                            val start = j.nextLong(); val stop = j.nextLong(); val title = j.nextString()
+                            j.skipValue()
+                            val server = j.nextString()
+                            while (j.hasNext()) j.skipValue()
+                            j.endArray()
+                            accept(id, Programme(title, null, start, stop, server, true))
+                        }
+                        j.endArray()
+                    }
+                }
             }
-            f.writeText(root.toString())
+            old.delete()
         }
     }
 
-    /// Ancien historique + nouveau guide, sans doublons, 15 jours maximum
-    private fun merge(old: Map<String, List<Programme>>, fresh: Map<String, List<Programme>>): Map<String, List<Programme>> {
+    private fun writeHistory(data: Map<String, List<Programme>>, past: Map<String, Int>) {
+        val f = historyFile ?: return
+        val tmp = File(f.parentFile, f.name + ".tmp")
+        runCatching {
+            tmp.bufferedWriter().use { w ->
+                for ((id, list) in data) {
+                    if (id !in past) continue
+                    for (p in list) {
+                        w.append(id).append('\t').append(p.start.toString()).append('\t').append(p.stop.toString()).append('\t')
+                            .append(p.serverStart).append('\t').append(p.title.replace('\t', ' ').replace('\n', ' ')).append('\n')
+                    }
+                }
+            }
+            tmp.renameTo(f)
+        }
+    }
+
+    /// Nouveau guide + émissions passées des chaînes qui ont le replay (`past` : jours de replay par chaîne)
+    private fun merge(fresh: Map<String, List<Programme>>, past: Map<String, Int>): Map<String, List<Programme>> {
         val now = System.currentTimeMillis()
-        val limit = now - 15L * 86_400_000
-        return (old.keys + fresh.keys).associateWith { id ->
-            val byStart = LinkedHashMap<Long, Programme>()
-            old[id].orEmpty().forEach { if (it.stop > limit) byStart[it.start] = it }
-            fresh[id].orEmpty().forEach { byStart[it.start] = it }
-            byStart.values.map { it.copy(hasArchive = it.start < now) }.sortedBy { it.start }
-        }.filterValues { it.isNotEmpty() }
+        val known = HashMap<String, HashSet<Long>>()
+        val result = HashMap<String, ArrayList<Programme>>()
+        var total = 0
+        for ((id, list) in fresh) {
+            result[id] = ArrayList(list)
+            total += list.size
+            if (id in past) known[id] = list.mapTo(HashSet()) { it.start }
+        }
+        readHistory { id, p ->
+            val days = past[id]
+            if (days != null && total < MAX_PROGRAMMES && p.stop > now - days * 86_400_000L && p.start < now &&
+                known.getOrPut(id) { HashSet() }.add(p.start)
+            ) {
+                result.getOrPut(id) { ArrayList() }.add(p)
+                total++
+            }
+        }
+        return result.mapValues { (_, l) -> l.sortedBy { it.start } }
     }
 
     /// « TF1 HD », « FR: TF1 FHD », « TF1.fr » → « tf1 »
@@ -133,15 +179,22 @@ object XmlTv {
         if (channels.isEmpty()) return
         val wantedIds = channels.mapNotNull { it.epgId }.toHashSet()
         val wantedNames = channels.map { simplify(it.name) }.filter { it.isNotEmpty() }.toHashSet()
+        // Seules les chaînes avec replay ont besoin des jours passés
+        val archive = HashMap<String, Int>()
+        for (c in channels) if (c.hasArchive) {
+            val days = c.archiveDays.coerceIn(1, 15)
+            for (k in listOfNotNull(c.epgId, "nom:" + simplify(c.name))) archive[k] = maxOf(archive[k] ?: 0, days)
+        }
         val sources = listOfNotNull(Session.api?.xmltvUrl()?.let { "fournisseur" to it }, "xmltvfr.fr" to PUBLIC_FR)
         val failures = ArrayList<String>()
         for ((label, source) in sources) {
             status = "Chargement du guide complet ($label)…"
-            val result = runCatching { load(source, wantedIds, wantedNames) }
+            val result = runCatching { load(source, wantedIds, wantedNames, archive) }
             val programmes = result.getOrNull()?.first.orEmpty()
             if (programmes.isNotEmpty()) {
-                val merged = merge(readHistory(), programmes)
-                writeHistory(merged)
+                val past = result.getOrNull()?.third.orEmpty()
+                val merged = merge(programmes, past)
+                writeHistory(merged, past)
                 byId = merged
                 byName = result.getOrNull()?.second.orEmpty()
                 loadedAt = System.currentTimeMillis()
@@ -151,7 +204,12 @@ object XmlTv {
             failures += "$label : " + (result.exceptionOrNull()?.let { friendlyMessage(it) } ?: "aucune chaîne reconnue")
         }
         status = "Guide complet indisponible · " + failures.joinToString(" · ")
-        if (byId.isEmpty()) byId = readHistory()
+        if (byId.isEmpty()) {
+            val all = HashMap<String, ArrayList<Programme>>()
+            var total = 0
+            readHistory { id, p -> if (total < MAX_PROGRAMMES) { all.getOrPut(id) { ArrayList() }.add(p); total++ } }
+            byId = all
+        }
         loadedAt = System.currentTimeMillis() - REFRESH_MS + 10 * 60_000 // nouvel essai dans 10 min
     }
 
@@ -184,12 +242,16 @@ object XmlTv {
     private fun load(
         source: String,
         wantedIds: Set<String>,
-        wantedNames: Set<String>
-    ): Pair<Map<String, List<Programme>>, Map<String, String>> {
+        wantedNames: Set<String>,
+        archive: Map<String, Int>
+    ): Triple<Map<String, List<Programme>>, Map<String, String>, Map<String, Int>> {
         val (conn, input) = open(source)
         val now = System.currentTimeMillis()
-        val from = now - 15L * 86_400_000
-        val to = now + 3L * 86_400_000
+        val to = now + 2L * 86_400_000
+        /// Jours passés à garder par chaîne (replay)
+        val past = HashMap<String, Int>()
+        val titles = HashMap<String, String>()   // « Journal » écrit une seule fois en mémoire
+        var total = 0
         val keepIds = HashSet<String>()
         val names = HashMap<String, String>()
         val result = HashMap<String, MutableList<Programme>>()
@@ -208,23 +270,26 @@ object XmlTv {
                                 val id = p.getAttributeValue(null, "id") ?: ""
                                 var keep = id in wantedIds || simplify(id) in wantedNames
                                 if (keep) names.putIfAbsent(simplify(id), id)
+                                var days = maxOf(archive[id] ?: 0, archive["nom:" + simplify(id)] ?: 0)
                                 // Lit les noms affichés de la chaîne
                                 val depth = p.depth
                                 while (!(p.next() == XmlPullParser.END_TAG && p.depth == depth)) {
                                     if (p.eventType == XmlPullParser.START_TAG && p.name == "display-name") {
                                         val n = simplify(p.nextText())
-                                        if (n in wantedNames) { keep = true; names.putIfAbsent(n, id) }
+                                        if (n in wantedNames) { keep = true; names.putIfAbsent(n, id); days = maxOf(days, archive["nom:$n"] ?: 0) }
                                     }
                                 }
                                 if (keep) keepIds.add(id)
+                                if (keep && days > 0) past[id] = days
                             }
                             "programme" -> {
                                 val id = p.getAttributeValue(null, "channel") ?: ""
-                                if (id !in keepIds) { skip(p); event = p.next(); continue }
+                                if (id !in keepIds || total >= MAX_PROGRAMMES) { skip(p); event = p.next(); continue }
                                 val startText = p.getAttributeValue(null, "start") ?: ""
                                 val stopText = p.getAttributeValue(null, "stop") ?: ""
                                 val start = parse(startText, stamp, stampNoZone)
                                 val stop = parse(stopText, stamp, stampNoZone)
+                                val from = now - (past[id]?.let { it * 86_400_000L } ?: (3 * 3_600_000L))
                                 if (start == null || stop == null || stop < from || start > to) {
                                     skip(p); event = p.next(); continue
                                 }
@@ -241,10 +306,11 @@ object XmlTv {
                                 }
                                 result.getOrPut(id) { ArrayList() }.add(
                                     Programme(
-                                        title = title, desc = desc, start = start, stop = stop,
+                                        title = titles.getOrPut(title) { title }, desc = usefulDesc(desc, start, stop, now), start = start, stop = stop,
                                         serverStart = serverTime(startText, start), hasArchive = start < now
                                     )
                                 )
+                                total++
                             }
                         }
                     }
@@ -254,7 +320,7 @@ object XmlTv {
         } finally {
             conn.disconnect()
         }
-        return result.mapValues { (_, list) -> list.sortedBy { it.start } } to names
+        return Triple(result.mapValues { (_, list) -> list.sortedBy { it.start } }, names, past)
     }
 
     private fun skip(p: XmlPullParser) {
@@ -275,10 +341,17 @@ object XmlTv {
     }
 
     /// Heure « du serveur » pour le lien de replay : celle écrite dans le guide (son fuseau, souvent +0100)
+    private val zoneEnd = Regex("([+-])(\\d{2})(\\d{2})\\s*$")
+    private val serverFormats = HashMap<String, SimpleDateFormat>()
+
     private fun serverTime(text: String, millis: Long): String {
-        val zone = Regex("([+-])(\\d{2})(\\d{2})\\s*$").find(text.trim())?.let {
-            TimeZone.getTimeZone("GMT${it.groupValues[1]}${it.groupValues[2]}:${it.groupValues[3]}")
-        } ?: TimeZone.getDefault()
-        return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { timeZone = zone }.format(Date(millis))
+        val zone = zoneEnd.find(text)?.let { "GMT${it.groupValues[1]}${it.groupValues[2]}:${it.groupValues[3]}" } ?: ""
+        // Un seul formateur par fuseau (un par émission remplissait la mémoire)
+        val f = serverFormats.getOrPut(zone) {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
+                timeZone = if (zone.isEmpty()) TimeZone.getDefault() else TimeZone.getTimeZone(zone)
+            }
+        }
+        return f.format(Date(millis))
     }
 }

@@ -1,3 +1,4 @@
+Fermetures pendant une chaîne : le guide n'occupe plus toute la mémoire de la clé Fire TV ; une chaîne qui ferme l'appli est ouverte autrement la fois suivante
 Direct : son et image remis ensemble sur les chaînes au son difficile ; ⏪ ouvre le réglage du son (◀ plus tôt, ▶ plus tard), retenu pour chaque chaîne
 Télécommande vocale : depuis l'appli iPhone, sur le même Wi-Fi, dis « mets TF1 », « le film Titanic », « pause »…
 Alexa : pendant une vidéo, bouton micro puis « pause », « lecture », « suivant » ou « précédent » (chaîne ou épisode)

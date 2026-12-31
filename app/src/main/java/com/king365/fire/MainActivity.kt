@@ -30,7 +30,9 @@ class MainActivity : ComponentActivity() {
             runCatching { crashFile.writeText(android.util.Log.getStackTraceString(e).take(4000)) }
             previous?.uncaughtException(t, e)
         }
-        Journal.init(this)?.let { last ->
+        val lastActions = Journal.init(this)
+        Journal.Garde.init(this, crashed = lastActions != null)
+        lastActions?.let { last ->
             android.widget.Toast.makeText(this, "Fermeture inattendue. Dernières actions : $last".take(300), android.widget.Toast.LENGTH_LONG).show()
         }
         Journal.noteLastExit(this)
@@ -110,6 +112,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         Journal.running(false)
+        Journal.Garde.close()
         Telecommande.stop()
         // Le contrôle parental se reverrouille quand on quitte l'appli
         Prefs.unlocked = false

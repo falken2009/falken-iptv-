@@ -198,6 +198,7 @@ object SoundMemory {
     fun set(url: String, track: Int, other: Boolean) {
         prefs?.edit()?.putString(key(url), "$track|${if (other) 1 else 0}")?.apply()
     }
+    fun forget(url: String) { prefs?.edit()?.remove(key(url))?.remove("d-" + key(url))?.apply() }
     /// Décalage du son réglé pour cette chaîne (ms)
     fun delay(url: String): Int = prefs?.getInt("d-" + key(url), 0) ?: 0
     fun setDelay(url: String, ms: Int) { prefs?.edit()?.putInt("d-" + key(url), ms)?.apply() }

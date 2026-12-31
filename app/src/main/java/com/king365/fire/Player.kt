@@ -436,7 +436,10 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         // Mémorise la chaîne : redémarrage sur la dernière vue, et bouton « chaîne précédente »
         Prefs.rememberChannel(current)
         // Formats que le lecteur de la Fire TV ne lit pas (AVI, WMV, DivX…) : VLC directement, sans attendre l'échec
-        useVlc = (current.live && Prefs.liveWithVlc) || VlcMemory.contains(current.url) || VlcMemory.needsVlc(current.url)
+        // Chaîne qui a fermé l'appli deux fois : on repart sans réglage de son ; trois fois : lecteur de la Fire TV
+        val crashes = if (current.live) Journal.Garde.crashes(current.url) else 0
+        if (crashes == 2) SoundMemory.forget(current.url)
+        useVlc = (current.live && Prefs.liveWithVlc && crashes < 3) || VlcMemory.contains(current.url) || VlcMemory.needsVlc(current.url)
         if (useVlc) {
             player.stop()
             return@LaunchedEffect
@@ -560,6 +563,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         soundPanel = 0L
         var delayedFor = -1
         var cleanReopen = false
+        if (current.live) Journal.Garde.open(current.url)
         engine.play(vlcUrl, current.startAt, current.live)
 
         // Chaîne muette dès le départ : autres pistes son, puis autre sortie son, puis autre format
@@ -637,6 +641,8 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                 val nowMs = System.currentTimeMillis()
                 if (stableSince == 0L) stableSince = nowMs
                 if (nowMs - stableSince > 30_000) failures = 0
+                if (latest.live && nowMs - stableSince > 5 * 60_000) Journal.Garde.fine(latest.url)
+                Journal.checkMemory()
                 // Image figée (ou message d'erreur fixe du fournisseur) : aucune nouvelle image depuis 8 s
                 if (latest.live) {
                     val pics = engine.stats()?.second
@@ -883,6 +889,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             player.removeListener(listener)
             player.release()
             vlcHolder[0]?.release()
+            Journal.Garde.close()
         }
     }
 
@@ -1053,7 +1060,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         val end = sleepEnd ?: return@LaunchedEffect
         delay((end - System.currentTimeMillis()).coerceAtLeast(0))
         player.pause()
-        vlcHolder[0]?.player?.pause()
+        vlcHolder[0]?.let { if (it.ready) runCatching { it.player.pause() } }
         onExit()
     }
 
