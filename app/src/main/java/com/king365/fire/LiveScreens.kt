@@ -77,11 +77,12 @@ fun LiveScreen(nav: Navigator, guideMode: Boolean) {
     val firstCategory = remember { FocusRequester() }
 
     var askPin by remember { mutableStateOf(false) }
-    val categories = Session.liveCategories
+    // Un numéro en double chez le fournisseur fermait l'appli en faisant défiler la liste
+    val categories = Session.liveCategories.distinctBy { it.id }
     val current = selectedCategory ?: categories.firstOrNull { !Prefs.isLocked(it.name) }?.id
     val currentName = categories.firstOrNull { it.id == current }?.name
     val channels = remember(current, loading, Prefs.unlocked, Prefs.lockedCategories) {
-        if (Prefs.isLocked(currentName)) emptyList() else Session.liveChannels.filter { it.categoryId == current }
+        if (Prefs.isLocked(currentName)) emptyList() else Session.liveChannels.filter { it.categoryId == current }.distinctBy { it.id }
     }
 
     LaunchedEffect(loading) {
@@ -226,7 +227,7 @@ private fun ChannelInfoPanel(channel: LiveChannel?, modifier: Modifier) {
 fun FavoritesScreen(nav: Navigator) {
     val (loading, error) = rememberLiveLoaded()
     val lockedIds = Session.liveCategories.filter { Prefs.isLocked(it.name) }.map { it.id }.toSet()
-    val favorites = Session.liveChannels.filter { Prefs.isFavorite(it.url ?: it.id) && it.categoryId !in lockedIds }
+    val favorites = Session.liveChannels.filter { Prefs.isFavorite(it.url ?: it.id) && it.categoryId !in lockedIds }.distinctBy { it.id }
     val first = remember { FocusRequester() }
     LaunchedEffect(loading, favorites.size) { if (favorites.isNotEmpty()) runCatching { first.requestFocus() } }
 
@@ -259,7 +260,7 @@ fun ReplayScreen(nav: Navigator) {
     }
     val (loading, error) = rememberLiveLoaded()
     val lockedIds = Session.liveCategories.filter { Prefs.isLocked(it.name) }.map { it.id }.toSet()
-    val channels = remember(loading, Prefs.unlocked) { Session.liveChannels.filter { it.hasArchive && it.categoryId !in lockedIds } }
+    val channels = remember(loading, Prefs.unlocked) { Session.liveChannels.filter { it.hasArchive && it.categoryId !in lockedIds }.distinctBy { it.id } }
     var selected by remember { mutableStateOf<LiveChannel?>(null) }
     var programmes by remember { mutableStateOf<List<Programme>>(emptyList()) }
     var loadingProgrammes by remember { mutableStateOf(false) }

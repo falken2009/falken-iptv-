@@ -40,6 +40,13 @@ class MainActivity : ComponentActivity() {
             android.widget.Toast.makeText(this, "L'appli s'est fermée la dernière fois : $first".take(300), android.widget.Toast.LENGTH_LONG).show()
             crashFile.renameTo(java.io.File(filesDir, "plantage-precedent.txt"))
         }
+        // Images : moins de mémoire, les petites clés Fire TV en manquaient quand on défile vite
+        coil.Coil.setImageLoader(
+            coil.ImageLoader.Builder(applicationContext)
+                .memoryCache { coil.memory.MemoryCache.Builder(applicationContext).maxSizePercent(0.15).build() }
+                .allowRgb565(true)
+                .build()
+        )
         Prefs.init(this)
         Lang.init(this)
         Sauvegarde.restoreIfEmpty()
@@ -61,6 +68,32 @@ class MainActivity : ComponentActivity() {
                 AppRoot()
             }
         }
+    }
+
+    private var lastArrow = 0L
+
+    /// Flèches gardées enfoncées ou martelées : on limite la cadence, et une erreur de sélection dans une liste
+    /// (l'élément visé vient de sortir de l'écran) est notée au journal au lieu de fermer l'appli
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val arrow = event.keyCode in android.view.KeyEvent.KEYCODE_DPAD_UP..android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+        if (arrow && event.action == android.view.KeyEvent.ACTION_DOWN) {
+            val now = android.os.SystemClock.uptimeMillis()
+            // Touches en retard (appli occupée) ou répétitions trop rapprochées : ignorées
+            if (event.repeatCount > 0 && (now - lastArrow < 90 || now - event.eventTime > 400)) return true
+            lastArrow = now
+        }
+        return try {
+            super.dispatchKeyEvent(event)
+        } catch (e: IllegalStateException) {
+            keyError(e)
+        } catch (e: IllegalArgumentException) {
+            keyError(e)
+        }
+    }
+
+    private fun keyError(e: Exception): Boolean {
+        Journal.log("Touche : ${e.javaClass.simpleName} ${e.message?.take(80) ?: ""}")
+        return true
     }
 
     override fun onNewIntent(intent: Intent) {

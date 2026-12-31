@@ -417,6 +417,8 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
     val qualityTried = remember { HashSet<String>() }
     /// ⏪ en direct : essaie une autre piste son, puis l'autre sortie son
     var soundPresses by remember { mutableIntStateOf(0) }
+    var lastZap by remember { mutableLongStateOf(0L) }
+    var zapBurst by remember { mutableStateOf(false) }
     var lastRightPress by remember { mutableLongStateOf(0L) }
 
     /// Le lecteur de la Fire TV n'y arrive pas : on passe sur VLC (et on s'en souvient pour cette chaîne)
@@ -571,7 +573,8 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         // Zapping : on attend que la télécommande se calme avant d'ouvrir la chaîne.
         // Si une autre chaîne est choisie entre-temps, cet effet est annulé et rien n'est ouvert
         // (ouvrir / fermer des flux à la chaîne faisait planter VLC).
-        if (current.live) delay(400)
+        // Plusieurs changements d'affilée : on attend un peu plus avant d'ouvrir
+        if (current.live) delay(if (zapBurst) 700 else 400)
         val savedSound = if (current.live) SoundMemory.get(current.url) else null
         engine.otherOutput = savedSound?.second == true
         engine.play(vlcUrl, current.startAt, current.live)
@@ -1103,6 +1106,11 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
     fun zapBy(delta: Int) {
         val count = current.siblings.size
         if (count < 2) return
+        // Flèche gardée ou martelée : quatre chaînes par seconde au plus
+        val t = android.os.SystemClock.elapsedRealtime()
+        if (t - lastZap < 250) return
+        zapBurst = t - lastZap < 1_200
+        lastZap = t
         val next = sibling((current.siblingIndex + delta + count) % count)
         Journal.log("Zap vers ${next.title}")
         qualityTried.clear()

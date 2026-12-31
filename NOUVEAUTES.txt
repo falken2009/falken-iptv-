@@ -1,3 +1,4 @@
+Flèches appuyées vite ou gardées enfoncées : l'appli ne se ferme plus (changement de chaîne et défilement des listes)
 L'appli ne se ferme plus quand on appuie vite sur les touches ; la raison d'une fermeture est notée dans le journal
 Direct : quand une chaîne démarre sans son, l'appli essaie les autres pistes, l'autre sortie son puis l'autre format ; touche ⏪ pour changer soi-même
 Direct : la chaîne ne saute plus plusieurs secondes quand le serveur la redémarre ; les trous de réception sont notés dans le journal

@@ -129,7 +129,7 @@ private fun <T> CatalogRowsScreen(
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                     contentPadding = PaddingValues(bottom = 40.dp)
                 ) {
-                    val all = listOf(Catalog.RECENT) + categories
+                    val all = (listOf(Catalog.RECENT) + categories).distinctBy { it.id }
                     items(all.size, key = { all[it].id }) { index ->
                         val category = all[index]
                         CatalogRow(
