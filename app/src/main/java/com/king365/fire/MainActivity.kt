@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
         Tmdb.init(this)
         LiveFormat.init(this)
         VlcMemory.init(this)
+        SoundMemory.init(this)
         Premium.init(this)
         handleReminder(intent)
         setContent {

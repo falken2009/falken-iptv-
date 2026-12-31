@@ -415,6 +415,8 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
     var retries by remember { mutableIntStateOf(0) }
     /// Versions (HD, FHD, SD…) déjà essayées pour la chaîne en panne ; vidé quand on change de chaîne
     val qualityTried = remember { HashSet<String>() }
+    /// ⏪ en direct : essaie une autre piste son, puis l'autre sortie son
+    var soundPresses by remember { mutableIntStateOf(0) }
     var lastRightPress by remember { mutableLongStateOf(0L) }
 
     /// Le lecteur de la Fire TV n'y arrive pas : on passe sur VLC (et on s'en souvient pour cette chaîne)
@@ -570,7 +572,60 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         // Si une autre chaîne est choisie entre-temps, cet effet est annulé et rien n'est ouvert
         // (ouvrir / fermer des flux à la chaîne faisait planter VLC).
         if (current.live) delay(400)
+        val savedSound = if (current.live) SoundMemory.get(current.url) else null
+        engine.otherOutput = savedSound?.second == true
         engine.play(vlcUrl, current.startAt, current.live)
+
+        // Chaîne muette dès le départ : autres pistes son, puis autre sortie son, puis autre format
+        var trackPending = savedSound?.first ?: 0
+        var silent = 0
+        var silentPictures = -1
+        var tracksTried = 0
+        var outputTried = false
+        var formatTried = false
+        var searching = false
+        var gaveUp = false
+        var pressesSeen = soundPresses
+
+        /// Essai suivant ; faux quand tout a été essayé
+        fun nextSound(manual: Boolean): Boolean {
+            val ids = engine.audioTrackIds()
+            silent = 0
+            if (tracksTried + 1 < ids.size) {
+                tracksTried++
+                val now = ids.indexOf(engine.currentAudioTrack()).coerceAtLeast(0)
+                val i = (now + 1) % ids.size
+                engine.selectAudioTrack(ids[i])
+                Journal.log("Son : essai de la piste ${i + 1} sur ${ids.size}")
+                show("🔊 Piste son ${i + 1} sur ${ids.size}")
+                if (manual) SoundMemory.set(latest.url, i, engine.otherOutput)
+                return true
+            }
+            if (ids.isNotEmpty() && (manual || !outputTried)) {
+                outputTried = true
+                tracksTried = 0
+                engine.otherOutput = !engine.otherOutput
+                Journal.log("Son : autre sortie (${if (engine.otherOutput) "AudioTrack" else "OpenSL"})")
+                show("🔊 Essai d'une autre sortie son…")
+                if (manual) SoundMemory.set(latest.url, 0, engine.otherOutput)
+                stableSince = 0L
+                waited = 0
+                engine.play(vlcUrl, live = true)
+                return true
+            }
+            if (!manual && !formatTried && hls != null) {
+                formatTried = true
+                tracksTried = 0
+                vlcUrl = if (vlcUrl == hls) latest.url else hls
+                Journal.log("Son : essai de l'autre format")
+                show("🔊 Essai dans un autre format…")
+                stableSince = 0L
+                waited = 0
+                engine.play(vlcUrl, live = true)
+                return true
+            }
+            return false
+        }
 
         // Démarrage qui n'aboutit pas, ou direct figé : nouvel essai toutes les 8 secondes
         var lastAudio = -1
@@ -675,6 +730,43 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                             show("Chaîne indisponible chez le fournisseur, aucune autre qualité trouvée")
                         }
                     }
+                }
+                if (latest.live) {
+                    if (soundPresses != pressesSeen) {
+                        pressesSeen = soundPresses
+                        Journal.log("Son : ${engine.audioInfo()}")
+                        if (!nextSound(manual = true)) show("Cette chaîne n'envoie aucune piste son")
+                        continue
+                    }
+                    // Piste qui marchait la dernière fois sur cette chaîne
+                    if (trackPending > 0) {
+                        engine.audioTrackIds().getOrNull(trackPending)?.let { engine.selectAudioTrack(it); trackPending = 0 }
+                    }
+                    val s = engine.stats()
+                    if (s != null && s.first > 0) {
+                        silent = 0
+                        if (searching) {
+                            searching = false
+                            val i = engine.audioTrackIds().indexOf(engine.currentAudioTrack()).coerceAtLeast(0)
+                            if (vlcUrl == latest.url) SoundMemory.set(latest.url, i, engine.otherOutput)
+                            Journal.log("Son trouvé : piste ${i + 1}")
+                            show("🔊 Son trouvé")
+                        }
+                    } else if (s != null && !gaveUp) {
+                        if (silentPictures >= 0 && s.second > silentPictures) silent++
+                        if (silent >= 5) {
+                            if (!searching) Journal.log("Chaîne muette : ${engine.audioInfo()}")
+                            searching = true
+                            if (!nextSound(manual = false)) {
+                                gaveUp = true
+                                Journal.log("Son introuvable")
+                                show("🔇 Pas de son sur cette chaîne : essaie une autre qualité (▶ deux fois)")
+                            }
+                            silentPictures = -1
+                            continue
+                        }
+                    }
+                    silentPictures = s?.second ?: -1
                 }
                 // Son coupé (M6…) : la piste son disparaît ou plus aucun son n'est décodé alors que l'image avance
                 if (audioChanged) {
@@ -1121,7 +1213,8 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                                 true
                             }
                             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                                if (canRestart && code == KeyEvent.KEYCODE_DPAD_LEFT) restartProgramme()
+                                if (current.live && code == KeyEvent.KEYCODE_MEDIA_REWIND) soundPresses++
+                                else if (canRestart && code == KeyEvent.KEYCODE_DPAD_LEFT) restartProgramme()
                                 else if (!current.live) engine?.player?.let { it.time = (it.time - 10_000).coerceAtLeast(0); show("◀◀ 10 s") }
                                 true
                             }

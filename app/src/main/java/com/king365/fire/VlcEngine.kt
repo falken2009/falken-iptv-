@@ -44,6 +44,10 @@ class VlcEngine(context: Context) {
         }.getOrElse { Journal.log("Relais indisponible"); url }
     }
 
+    /// Autre sortie son de la Fire TV (AudioTrack), pour les chaînes muettes avec la sortie habituelle
+    @Volatile var otherOutput = false
+    private var outputInUse = false
+
     /// live : VLC ne doit pas rouvrir le flux tout seul après une coupure. Il le faisait en silence, et le
     /// serveur renvoyait les dernières secondes (la même pub plusieurs fois) : c'est l'appli qui s'en charge.
     fun play(url: String, startAtMs: Long? = null, live: Boolean = true) {
@@ -66,6 +70,10 @@ class VlcEngine(context: Context) {
                 media.addOption(":clock-jitter=0")
                 media.addOption(":clock-synchro=0")
                 startAtMs?.let { media.addOption(":start-time=${it / 1000}") }
+                if (otherOutput != outputInUse) {
+                    outputInUse = otherOutput
+                    player.setAudioOutput(if (otherOutput) "android_audiotrack" else "opensles_android")
+                }
                 player.media = media
                 media.release()
                 player.play()
@@ -102,6 +110,26 @@ class VlcEngine(context: Context) {
         s?.readBytes?.toLong()
     }.getOrNull()
 
+    /// Pistes son proposées par la chaîne (numéros VLC)
+    fun audioTrackIds(): List<Int> = runCatching {
+        if (busy || released) emptyList() else player.audioTracks?.map { it.id }?.filter { it != -1 } ?: emptyList()
+    }.getOrDefault(emptyList())
+
+    fun currentAudioTrack(): Int = runCatching { if (busy || released) -1 else player.audioTrack }.getOrDefault(-1)
+
+    fun selectAudioTrack(id: Int): Boolean =
+        runCatching { !busy && !released && player.setAudioTrack(id) }.getOrDefault(false)
+
+    /// Pour le journal : format des pistes son (Dolby, AAC…)
+    fun audioInfo(): String = runCatching {
+        val media = player.media ?: return "?"
+        val list = (0 until media.trackCount).mapNotNull { media.getTrack(it) }
+            .filterIsInstance<org.videolan.libvlc.interfaces.IMedia.AudioTrack>()
+            .map { "${it.codec} ${it.channels}c ${it.language ?: ""}".trim() }
+        media.release()
+        list.joinToString(", ").ifEmpty { "aucune piste" }
+    }.getOrDefault("?")
+
     /// Piste son désactivée après un changement dans le flux : on remet la première disponible
     fun restoreAudioTrack(): Boolean = runCatching {
         if (busy || released) return false
@@ -132,6 +160,18 @@ class VlcEngine(context: Context) {
             }
         }
         worker.shutdown()
+    }
+}
+
+/// Réglage du son qui marche pour une chaîne (rang de la piste, autre sortie) : repris directement la fois suivante
+object SoundMemory {
+    private var prefs: android.content.SharedPreferences? = null
+    fun init(context: Context) { prefs = context.getSharedPreferences("sonChaines", Context.MODE_PRIVATE) }
+    private fun key(url: String) = url.substringBefore('?').substringAfterLast('/').substringBeforeLast('.')
+    fun get(url: String): Pair<Int, Boolean>? =
+        prefs?.getString(key(url), null)?.split('|')?.let { (it[0].toIntOrNull() ?: 0) to (it.getOrNull(1) == "1") }
+    fun set(url: String, track: Int, other: Boolean) {
+        prefs?.edit()?.putString(key(url), "$track|${if (other) 1 else 0}")?.apply()
     }
 }
 

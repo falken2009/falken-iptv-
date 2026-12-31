@@ -1,3 +1,4 @@
+Direct : quand une chaîne démarre sans son, l'appli essaie les autres pistes, l'autre sortie son puis l'autre format ; touche ⏪ pour changer soi-même
 Direct : la chaîne ne saute plus plusieurs secondes quand le serveur la redémarre ; les trous de réception sont notés dans le journal
 Séries : épisode suivant dès le générique de fin (OK sur la carte, ou ▼ au début du générique ; l'appli retient sa durée pour chaque série)
 Films et séries : remonter tout en haut en une fois avec la touche Retour, ▲ maintenu ou ⏪
