@@ -390,6 +390,9 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
     val qualityTried = remember { HashSet<String>() }
     /// ⏪ en direct : essaie une autre piste son, puis l'autre sortie son
     var soundPresses by remember { mutableIntStateOf(0) }
+    /// Réglage du son ouvert avec ⏪ : heure de la dernière touche (0 = fermé)
+    var soundPanel by remember { mutableLongStateOf(0L) }
+    var soundDelay by remember { mutableIntStateOf(0) }
     var lastZap by remember { mutableLongStateOf(0L) }
     var zapBurst by remember { mutableStateOf(false) }
     var lastRightPress by remember { mutableLongStateOf(0L) }
@@ -550,6 +553,13 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         if (current.live) delay(if (zapBurst) 700 else 400)
         val savedSound = if (current.live) SoundMemory.get(current.url) else null
         engine.otherOutput = savedSound?.second == true
+        engine.careful = savedSound != null
+        engine.startTrack = savedSound?.first ?: 0
+        engine.delayMs = if (current.live) SoundMemory.delay(current.url) else 0
+        soundDelay = engine.delayMs
+        soundPanel = 0L
+        var delayedFor = -1
+        var cleanReopen = false
         engine.play(vlcUrl, current.startAt, current.live)
 
         // Chaîne muette dès le départ : autres pistes son, puis autre sortie son, puis autre format
@@ -707,6 +717,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                         }
                     }
                 }
+                if (delayedFor != engine.opening && (engine.delayMs == 0 || engine.applyDelay())) delayedFor = engine.opening
                 if (latest.live) {
                     if (soundPresses != pressesSeen) {
                         pressesSeen = soundPresses
@@ -716,7 +727,10 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                     }
                     // Piste qui marchait la dernière fois sur cette chaîne
                     if (trackPending > 0) {
-                        engine.audioTrackIds().getOrNull(trackPending)?.let { engine.selectAudioTrack(it); trackPending = 0 }
+                        engine.audioTrackIds().getOrNull(trackPending)?.let {
+                            if (engine.currentAudioTrack() != it) engine.selectAudioTrack(it)
+                            trackPending = 0
+                        }
                     }
                     val s = engine.stats()
                     if (s != null && s.first > 0) {
@@ -727,6 +741,15 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                             if (vlcUrl == latest.url) SoundMemory.set(latest.url, i, engine.otherOutput)
                             Journal.log("Son trouvé : piste ${i + 1}")
                             show("🔊 Son trouvé")
+                            // Son retrouvé en cours de route : il peut être décalé. On rouvre une fois, bien réglé dès le départ.
+                            if (!cleanReopen) {
+                                cleanReopen = true
+                                engine.careful = true
+                                engine.startTrack = i
+                                stableSince = 0L; waited = 0; silentPictures = -1; lastAudio = -1; lastPictures = -1; mute = 0
+                                engine.play(vlcUrl, live = true)
+                                continue
+                            }
                         }
                     } else if (s != null && !gaveUp) {
                         if (silentPictures >= 0 && s.second > silentPictures) silent++
@@ -1266,7 +1289,21 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                         val needsVlc = okKey || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
                             code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ||
                             code == KeyEvent.KEYCODE_MEDIA_REWIND || (code == KeyEvent.KEYCODE_DPAD_LEFT && !canRestart)
+                        val soundKey = current.live && soundPanel != 0L && (code == KeyEvent.KEYCODE_DPAD_LEFT ||
+                            code == KeyEvent.KEYCODE_DPAD_RIGHT || okKey || code == KeyEvent.KEYCODE_BACK)
                         if (needsVlc && !cardShown && engine?.ready != true) true
+                        else if (soundKey) {
+                            // Réglage du son ouvert : ◀ ▶ avancent ou retardent le son, OK ou Retour ferme
+                            if (okKey || code == KeyEvent.KEYCODE_BACK) soundPanel = 0L
+                            else engine?.let {
+                                soundPanel = System.currentTimeMillis()
+                                soundDelay = (soundDelay + if (code == KeyEvent.KEYCODE_DPAD_RIGHT) 100 else -100).coerceIn(-5_000, 5_000)
+                                it.delayMs = soundDelay
+                                it.applyDelay()
+                                SoundMemory.setDelay(current.url, soundDelay)
+                            }
+                            true
+                        }
                         else if (cardShown && (okKey || code == KeyEvent.KEYCODE_BACK)) { card(okKey); true }
                         else when (code) {
                             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
@@ -1286,7 +1323,11 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                                 true
                             }
                             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                                if (current.live && code == KeyEvent.KEYCODE_MEDIA_REWIND) soundPresses++
+                                if (current.live && code == KeyEvent.KEYCODE_MEDIA_REWIND) {
+                                    // 1er appui : ouvre le réglage ; ensuite : autre piste ou autre sortie son
+                                    if (soundPanel != 0L) soundPresses++
+                                    soundPanel = System.currentTimeMillis()
+                                }
                                 else if (canRestart && code == KeyEvent.KEYCODE_DPAD_LEFT) restartProgramme()
                                 else if (!current.live) engine?.player?.let { it.time = (it.time - 10_000).coerceAtLeast(0); show("◀◀ 10 s") }
                                 true
@@ -1391,6 +1432,25 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             ChannelInfoBar(current, programmes, lifted = controlsVisible && !useVlc)
+        }
+
+        if (soundPanel != 0L && current.live) {
+            LaunchedEffect(soundPanel) { delay(10_000); soundPanel = 0L }
+            Column(
+                Modifier.align(Alignment.BottomCenter).padding(32.dp).clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xE6000000)).border(2.dp, KingRed, RoundedCornerShape(14.dp)).padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    when {
+                        soundDelay == 0 -> "Réglage du son : aucun décalage"
+                        soundDelay > 0 -> "Son retardé de ${soundDelay / 1000},${soundDelay % 1000 / 100} s"
+                        else -> "Son avancé de ${-soundDelay / 1000},${-soundDelay % 1000 / 100} s"
+                    },
+                    fontSize = 18.sp, fontWeight = FontWeight.Bold
+                )
+                Text("◀ son plus tôt   ·   ▶ son plus tard   ·   ⏪ autre piste   ·   OK : fermer", color = Muted, fontSize = 14.sp)
+            }
         }
 
         val cardNext = upNext ?: if (creditsOn) nextEpisode() else null

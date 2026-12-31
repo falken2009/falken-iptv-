@@ -48,6 +48,18 @@ class VlcEngine(context: Context) {
     @Volatile var otherOutput = false
     private var outputInUse = false
 
+    /// Chaîne au son difficile : réserve plus grande et recalage d'horloge normal de VLC (son et image ensemble),
+    /// et bonne piste son choisie dès l'ouverture
+    @Volatile var careful = false
+    @Volatile var startTrack = 0
+    /// Décalage du son réglé à la main (ms, positif = son plus tard)
+    @Volatile var delayMs = 0
+    /// Change à chaque ouverture : le décalage est à redonner à VLC
+    val opening: Int get() = generation
+
+    fun applyDelay(): Boolean =
+        runCatching { ready && player.setAudioDelay(delayMs * 1000L) }.getOrDefault(false)
+
     /// live : VLC ne doit pas rouvrir le flux tout seul après une coupure. Il le faisait en silence, et le
     /// serveur renvoyait les dernières secondes (la même pub plusieurs fois) : c'est l'appli qui s'en charge.
     fun play(url: String, startAtMs: Long? = null, live: Boolean = true) {
@@ -67,9 +79,16 @@ class VlcEngine(context: Context) {
                 media.addOption(":http-user-agent=${Http.userAgent}")
                 media.addOption(if (live) ":no-http-reconnect" else ":http-reconnect")
                 // Démarrage rapide : petite mémoire tampon, pas d'attente de synchronisation d'horloge
-                media.addOption(":network-caching=800")
-                media.addOption(":clock-jitter=0")
-                media.addOption(":clock-synchro=0")
+                if (live && careful) {
+                    media.addOption(":network-caching=2000")
+                    media.addOption(":clock-jitter=5000")
+                    media.addOption(":clock-synchro=-1")
+                    if (startTrack > 0) media.addOption(":audio-track=$startTrack")
+                } else {
+                    media.addOption(":network-caching=800")
+                    media.addOption(":clock-jitter=0")
+                    media.addOption(":clock-synchro=0")
+                }
                 startAtMs?.let { media.addOption(":start-time=${it / 1000}") }
                 if (otherOutput != outputInUse) {
                     outputInUse = otherOutput
@@ -179,6 +198,9 @@ object SoundMemory {
     fun set(url: String, track: Int, other: Boolean) {
         prefs?.edit()?.putString(key(url), "$track|${if (other) 1 else 0}")?.apply()
     }
+    /// Décalage du son réglé pour cette chaîne (ms)
+    fun delay(url: String): Int = prefs?.getInt("d-" + key(url), 0) ?: 0
+    fun setDelay(url: String, ms: Int) { prefs?.edit()?.putInt("d-" + key(url), ms)?.apply() }
 }
 
 /// Mémorise les chaînes que le lecteur de la Fire TV n'arrive pas à lire : elles démarrent
