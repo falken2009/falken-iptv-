@@ -73,7 +73,6 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 
@@ -273,30 +272,6 @@ class ZapPlayerView(context: Context) : PlayerView(context) {
 /// Saut du replay pour passer les pubs : 2 minutes
 const val SKIP_MS = 120_000L
 
-/// Lecteur vu par Alexa et la télécommande : « Alexa, suivant / précédent » change de chaîne
-@OptIn(UnstableApi::class)
-private class ZapAwarePlayer(player: Player) : ForwardingPlayer(player) {
-    var onZap: ((Int) -> Unit)? = null
-
-    private val zapCommands = listOf(
-        Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-        Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
-    )
-
-    override fun getAvailableCommands(): Player.Commands {
-        val base = super.getAvailableCommands()
-        return if (onZap == null) base else base.buildUpon().addAll(*zapCommands.toIntArray()).build()
-    }
-
-    override fun isCommandAvailable(command: Int): Boolean =
-        (onZap != null && command in zapCommands) || super.isCommandAvailable(command)
-
-    override fun seekToNext() { onZap?.invoke(1) ?: super.seekToNext() }
-    override fun seekToNextMediaItem() { onZap?.invoke(1) ?: super.seekToNextMediaItem() }
-    override fun seekToPrevious() { onZap?.invoke(-1) ?: super.seekToPrevious() }
-    override fun seekToPreviousMediaItem() { onZap?.invoke(-1) ?: super.seekToPreviousMediaItem() }
-}
-
 /// Lecteur plein écran : direct (TS, HLS), films et séries (MP4, MKV, AVI…), langues et sous-titres,
 /// commandes Alexa, zapping, épisode suivant automatique et minuteur de veille
 @OptIn(UnstableApi::class)
@@ -328,9 +303,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
     val vlcHolder = remember { arrayOfNulls<VlcEngine>(1) }
     val vlcViewHolder = remember { arrayOfNulls<VlcView>(1) }
     fun vlc(): VlcEngine = vlcHolder[0] ?: VlcEngine(context).also { vlcHolder[0] = it }
-    // Permet à Alexa et aux touches lecture/pause de la télécommande de piloter la vidéo
-    val remote = remember { ZapAwarePlayer(player) }
-    val session = remember { runCatching { MediaSession.Builder(context, remote).build() }.getOrNull() }
+    val voiceSession = remember { arrayOfNulls<android.media.session.MediaSession>(1) }
     val latest by rememberUpdatedState(current)
 
     fun saveProgress() {
@@ -885,7 +858,6 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         onDispose {
             saveProgress()
             player.removeListener(listener)
-            session?.release()
             player.release()
             vlcHolder[0]?.release()
         }
@@ -1188,6 +1160,78 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         }
     }
 
+    // Alexa (bouton micro de la télécommande) : pause, lecture, suivant, précédent, avancer, reculer
+    fun voicePlaying(): Boolean =
+        if (useVlc) vlcHolder[0]?.let { it.ready && it.player.isPlaying } == true else player.isPlaying
+    fun voicePosition(): Long =
+        (if (useVlc) vlcHolder[0]?.let { if (it.ready) it.player.time else 0L } ?: 0L else player.currentPosition).coerceAtLeast(0)
+    fun voiceSeek(to: Long) {
+        if (current.live) return
+        if (current.replayInfo != null) { skipBy(to - voicePosition()); return }
+        val target = to.coerceAtLeast(0)
+        if (useVlc) vlcHolder[0]?.let { if (it.ready) it.player.time = target } else player.seekTo(target)
+    }
+    val onVoice by rememberUpdatedState<(String, Long) -> Unit> { order, value ->
+        Journal.log("Alexa : $order")
+        when (order) {
+            "pause" -> if (useVlc) vlcHolder[0]?.let { if (it.ready && it.player.isPlaying) { it.player.pause(); vlcPaused = true; show("⏸ Pause") } }
+                else player.pause()
+            "lecture" -> if (useVlc) vlcHolder[0]?.let { if (it.ready && !it.player.isPlaying) { it.player.play(); vlcPaused = false; show("▶ Lecture") } }
+                else player.play()
+            "suivant" -> if (canZap) zapBy(1) else nextEpisode()?.let { play(it) }
+            "précédent" -> if (canZap) zapBy(-1)
+                else if (current.autoNext && current.siblingIndex > 0) play(sibling(current.siblingIndex - 1))
+                else voiceSeek(0)
+            "aller à" -> voiceSeek(value)
+            "avancer" -> voiceSeek(voicePosition() + 30_000)
+            "reculer" -> voiceSeek(voicePosition() - 10_000)
+        }
+    }
+    DisposableEffect(Unit) {
+        val session = runCatching { android.media.session.MediaSession(context, "FalkenIPTV") }.getOrNull()
+        session?.setCallback(object : android.media.session.MediaSession.Callback() {
+            override fun onPlay() = onVoice("lecture", 0)
+            override fun onPause() = onVoice("pause", 0)
+            override fun onStop() = onVoice("pause", 0)
+            override fun onSkipToNext() = onVoice("suivant", 0)
+            override fun onSkipToPrevious() = onVoice("précédent", 0)
+            override fun onSeekTo(pos: Long) = onVoice("aller à", pos)
+            override fun onFastForward() = onVoice("avancer", 0)
+            override fun onRewind() = onVoice("reculer", 0)
+        }, android.os.Handler(android.os.Looper.getMainLooper()))
+        voiceSession[0] = session
+        onDispose { voiceSession[0] = null; session?.release() }
+    }
+    // Alexa n'envoie ses ordres qu'à une appli qui annonce ce qu'elle lit
+    LaunchedEffect(Unit) {
+        while (true) {
+            voiceSession[0]?.let { session ->
+                runCatching {
+                    val s = android.media.session.PlaybackState.Builder()
+                        .setActions(
+                            android.media.session.PlaybackState.ACTION_PLAY or android.media.session.PlaybackState.ACTION_PAUSE or
+                                android.media.session.PlaybackState.ACTION_PLAY_PAUSE or android.media.session.PlaybackState.ACTION_STOP or
+                                android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT or android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                                android.media.session.PlaybackState.ACTION_SEEK_TO or android.media.session.PlaybackState.ACTION_FAST_FORWARD or
+                                android.media.session.PlaybackState.ACTION_REWIND
+                        )
+                        .setState(
+                            if (voicePlaying()) android.media.session.PlaybackState.STATE_PLAYING
+                            else android.media.session.PlaybackState.STATE_PAUSED,
+                            voicePosition(), 1f
+                        ).build()
+                    session.setPlaybackState(s)
+                    session.setMetadata(
+                        android.media.MediaMetadata.Builder()
+                            .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, latest.title).build()
+                    )
+                    if (!session.isActive) session.isActive = true
+                }
+            }
+            delay(1_000)
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (useVlc) {
             AndroidView(
@@ -1297,7 +1341,6 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                 // ≡ : menu du lecteur (sur un film, directement le minuteur de veille)
                 // ≡ : minuteur de veille (30 → 60 → 90 min → désactivé)
                 view.onMenu = { cycleSleep() }
-                remote.onZap = view.onZap
             },
             modifier = Modifier.fillMaxSize()
         )
