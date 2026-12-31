@@ -104,11 +104,13 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         Journal.running(true)
+        Telecommande.start(this)
     }
 
     override fun onStop() {
         super.onStop()
         Journal.running(false)
+        Telecommande.stop()
         // Le contrôle parental se reverrouille quand on quitte l'appli
         Prefs.unlocked = false
     }
@@ -213,6 +215,10 @@ fun AppRoot() {
         } else if (!profileChosen) {
             ProfilesScreen(onDone = { profileChosen = true })
         } else {
+            androidx.compose.runtime.DisposableEffect(nav) {
+                Telecommande.nav = nav
+                onDispose { Telecommande.nav = null }
+            }
             LaunchedEffect(Session.pendingPlay) {
                 Session.pendingPlay?.let {
                     Session.pendingPlay = null

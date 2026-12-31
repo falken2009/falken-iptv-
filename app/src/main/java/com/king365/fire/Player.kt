@@ -1172,7 +1172,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         if (useVlc) vlcHolder[0]?.let { if (it.ready) it.player.time = target } else player.seekTo(target)
     }
     val onVoice by rememberUpdatedState<(String, Long) -> Unit> { order, value ->
-        Journal.log("Alexa : $order")
+        Journal.log("Ordre vocal : $order")
         when (order) {
             "pause" -> if (useVlc) vlcHolder[0]?.let { if (it.ready && it.player.isPlaying) { it.player.pause(); vlcPaused = true; show("⏸ Pause") } }
                 else player.pause()
@@ -1187,6 +1187,12 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             "reculer" -> voiceSeek(voicePosition() - 10_000)
         }
     }
+    val onOpen by rememberUpdatedState<(PlayItem) -> Unit> { next ->
+        liveOrigin = null
+        qualityTried.clear()
+        play(next)
+        if (next.live) flashInfo() else show("▶ ${next.title}")
+    }
     DisposableEffect(Unit) {
         val session = runCatching { android.media.session.MediaSession(context, "FalkenIPTV") }.getOrNull()
         session?.setCallback(object : android.media.session.MediaSession.Callback() {
@@ -1200,7 +1206,16 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
             override fun onRewind() = onVoice("reculer", 0)
         }, android.os.Handler(android.os.Looper.getMainLooper()))
         voiceSession[0] = session
-        onDispose { voiceSession[0] = null; session?.release() }
+        // Téléphone (télécommande vocale)
+        val order: (String) -> Unit = { onVoice(it, 0) }
+        val open: (PlayItem) -> Unit = { onOpen(it) }
+        Telecommande.lecteur = order
+        Telecommande.ouvrir = open
+        onDispose {
+            voiceSession[0] = null; session?.release()
+            if (Telecommande.lecteur === order) Telecommande.lecteur = null
+            if (Telecommande.ouvrir === open) Telecommande.ouvrir = null
+        }
     }
     // Alexa n'envoie ses ordres qu'à une appli qui annonce ce qu'elle lit
     LaunchedEffect(Unit) {

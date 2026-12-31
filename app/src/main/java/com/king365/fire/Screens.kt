@@ -470,6 +470,7 @@ fun SettingsScreen(onLogout: () -> Unit, onSwitch: (Prefs.Subscription) -> Unit,
             }
             saveMessage?.let { Text(it, color = Muted, fontSize = 12.sp) }
             ButtonTile("📱  Envoyer mon abonnement vers l'iPhone", Modifier.fillMaxWidth(), primary = false) { onTransfer() }
+            InfoLine("Télécommande vocale iPhone", Telecommande.address() ?: "Wi-Fi non détecté")
             ButtonTile("🌐  " + Lang.t("Langue de l'interface"), Modifier.fillMaxWidth(), primary = false) { onLanguage() }
             ButtonTile(Lang.t("🔄  Rechercher une mise à jour"), Modifier.fillMaxWidth(), primary = false) {
                 Updater.lastResult = "Recherche…"

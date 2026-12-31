@@ -1,3 +1,4 @@
+Télécommande vocale : depuis l'appli iPhone, sur le même Wi-Fi, dis « mets TF1 », « le film Titanic », « pause »…
 Alexa : pendant une vidéo, bouton micro puis « pause », « lecture », « suivant » ou « précédent » (chaîne ou épisode)
 Flèches appuyées vite ou gardées enfoncées : l'appli ne se ferme plus (changement de chaîne et défilement des listes)
 L'appli ne se ferme plus quand on appuie vite sur les touches ; la raison d'une fermeture est notée dans le journal
