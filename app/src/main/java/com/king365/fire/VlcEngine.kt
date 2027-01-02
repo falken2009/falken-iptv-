@@ -52,6 +52,8 @@ class VlcEngine(context: Context) {
     /// et bonne piste son choisie dès l'ouverture
     @Volatile var careful = false
     @Volatile var startTrack = 0
+    /// Fluidité : 0 = normal (0,8 s de réserve), 1 = 2,5 s, 2 = 5 s. Pour les chaînes qui arrivent par à-coups
+    @Volatile var smooth = 0
     /// Décalage du son réglé à la main (ms, positif = son plus tard)
     @Volatile var delayMs = 0
     /// Change à chaque ouverture : le décalage est à redonner à VLC
@@ -79,8 +81,8 @@ class VlcEngine(context: Context) {
                 media.addOption(":http-user-agent=${Http.userAgent}")
                 media.addOption(if (live) ":no-http-reconnect" else ":http-reconnect")
                 // Démarrage rapide : petite mémoire tampon, pas d'attente de synchronisation d'horloge
-                if (live && careful) {
-                    media.addOption(":network-caching=2000")
+                if (live && (careful || smooth > 0)) {
+                    media.addOption(":network-caching=${when (smooth) { 0 -> 2000; 1 -> 2500; else -> 5000 }}")
                     media.addOption(":clock-jitter=5000")
                     media.addOption(":clock-synchro=-1")
                     if (startTrack > 0) media.addOption(":audio-track=$startTrack")
@@ -123,6 +125,15 @@ class VlcEngine(context: Context) {
         media.release()
         // Tampons son réellement joués (decodedAudio peut avancer alors que plus rien ne sort)
         s?.let { it.playedAbuffers to it.displayedPictures }
+    }.getOrNull()
+
+    /// Images affichées et images perdues (trop en retard pour être montrées)
+    fun pictures(): Pair<Int, Int>? = runCatching {
+        if (busy || released) return null
+        val media = player.media ?: return null
+        val s = media.stats
+        media.release()
+        s?.let { it.displayedPictures to it.lostPictures }
     }.getOrNull()
 
     /// Octets reçus depuis le début de la lecture (pour mesurer le débit)
@@ -198,6 +209,9 @@ object SoundMemory {
     fun set(url: String, track: Int, other: Boolean) {
         prefs?.edit()?.putString(key(url), "$track|${if (other) 1 else 0}")?.apply()
     }
+    /// Fluidité retenue pour cette chaîne : 0 à 2 = VLC avec plus ou moins de réserve, 3 = lecteur de la Fire TV
+    fun smooth(url: String): Int = prefs?.getInt("f-" + key(url), 0) ?: 0
+    fun setSmooth(url: String, level: Int) { prefs?.edit()?.putInt("f-" + key(url), level)?.apply() }
     fun forget(url: String) { prefs?.edit()?.remove(key(url))?.remove("d-" + key(url))?.apply() }
     /// Décalage du son réglé pour cette chaîne (ms)
     fun delay(url: String): Int = prefs?.getInt("d-" + key(url), 0) ?: 0

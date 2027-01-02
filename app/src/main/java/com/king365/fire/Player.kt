@@ -205,6 +205,8 @@ class ZapPlayerView(context: Context) : PlayerView(context) {
             field = value
         }
     private var cardKey = 0
+    /// Chaîne en direct lue par la Fire TV pour la fluidité : ⏪ revient au réglage normal (VLC)
+    var onBackToVlc: (() -> Unit)? = null
     /// Fin d'un épisode : ▼ passe au suivant
     var onNext: (() -> Unit)? = null
 
@@ -219,6 +221,12 @@ class ZapPlayerView(context: Context) : PlayerView(context) {
             if (down && event.repeatCount == 0 && (ok || code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE)) {
                 cardKey = code
                 card(ok)
+                return true
+            }
+        }
+        onBackToVlc?.let { back ->
+            if (code == KeyEvent.KEYCODE_MEDIA_REWIND) {
+                if (down && event.repeatCount == 0) back()
                 return true
             }
         }
@@ -393,6 +401,8 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
     /// Réglage du son ouvert avec ⏪ : heure de la dernière touche (0 = fermé)
     var soundPanel by remember { mutableLongStateOf(0L) }
     var soundDelay by remember { mutableIntStateOf(0) }
+    /// ▲ dans le réglage : image plus fluide
+    var smoothPresses by remember { mutableIntStateOf(0) }
     var lastZap by remember { mutableLongStateOf(0L) }
     var zapBurst by remember { mutableStateOf(false) }
     var lastRightPress by remember { mutableLongStateOf(0L) }
@@ -401,6 +411,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
     fun switchToVlc() {
         if (useVlc) return
         VlcMemory.remember(latest.url)
+        if (latest.live && SoundMemory.smooth(latest.url) == 3) SoundMemory.setSmooth(latest.url, 2)
         player.stop()
         error = null
         vlcRetries = 0
@@ -440,6 +451,8 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         val crashes = if (current.live) Journal.Garde.crashes(current.url) else 0
         if (crashes == 2) SoundMemory.forget(current.url)
         useVlc = (current.live && Prefs.liveWithVlc && crashes < 3) || VlcMemory.contains(current.url) || VlcMemory.needsVlc(current.url)
+        // Chaîne plus fluide avec le lecteur de la Fire TV
+        if (current.live && SoundMemory.smooth(current.url) == 3 && !VlcMemory.needsVlc(current.url)) useVlc = false
         if (useVlc) {
             player.stop()
             return@LaunchedEffect
@@ -563,6 +576,11 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
         soundPanel = 0L
         var delayedFor = -1
         var cleanReopen = false
+        engine.smooth = if (current.live) SoundMemory.smooth(current.url).coerceAtMost(2) else 0
+        var smoothSeen = smoothPresses
+        var shown = -1
+        var lost = -1
+        val choppy = ArrayDeque<Boolean>()
         if (current.live) Journal.Garde.open(current.url)
         engine.play(vlcUrl, current.startAt, current.live)
 
@@ -643,6 +661,43 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                 if (nowMs - stableSince > 30_000) failures = 0
                 if (latest.live && nowMs - stableSince > 5 * 60_000) Journal.Garde.fine(latest.url)
                 Journal.checkMemory()
+                // Saccades : images perdues, ou trop peu d'images affichées, une bonne partie du temps
+                if (latest.live) {
+                    val p = engine.pictures()
+                    if (p != null && shown >= 0 && p.first >= shown && nowMs - stableSince > 6_000) {
+                        choppy.addLast(p.second - lost >= 2 || (p.first - shown) in 1..17)
+                        while (choppy.size > 20) choppy.removeFirst()
+                    }
+                    if (p != null) { shown = p.first; lost = p.second }
+                    val asked = smoothPresses != smoothSeen
+                    smoothSeen = smoothPresses
+                    val bad = choppy.count { it }
+                    if (asked || (choppy.size >= 15 && bad >= 6 && engine.smooth < 2 && !searching)) {
+                        val level = if (engine.smooth >= 2) 3 else engine.smooth + 1
+                        Journal.log(if (asked) "Fluidité : niveau $level demandé" else "Saccades ($bad s sur ${choppy.size}) : niveau $level")
+                        SoundMemory.setSmooth(latest.url, level)
+                        choppy.clear(); shown = -1; lost = -1
+                        stableSince = 0L; waited = 0; frozenFor = 0; frozenPictures = -1
+                        silent = 0; silentPictures = -1; lastAudio = -1; lastPictures = -1; mute = 0
+                        if (level < 3) {
+                            show(if (level == 1) "Image plus fluide : réserve de 2,5 s" else "Image plus fluide : réserve de 5 s")
+                            engine.smooth = level
+                            engine.play(vlcUrl, live = true)
+                        } else {
+                            show("Image plus fluide : lecteur de la Fire TV")
+                            val url = latest.url
+                            engine.stop()
+                            delay(1_500)      // laisse le serveur fermer la première connexion
+                            playingUrl = url
+                            player.setMediaItem(MediaItem.fromUri(url))
+                            player.playWhenReady = true
+                            player.prepare()
+                            useVlc = false
+                            return@LaunchedEffect
+                        }
+                        continue
+                    }
+                }
                 // Image figée (ou message d'erreur fixe du fournisseur) : aucune nouvelle image depuis 8 s
                 if (latest.live) {
                     val pics = engine.stats()?.second
@@ -1297,11 +1352,12 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                             code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ||
                             code == KeyEvent.KEYCODE_MEDIA_REWIND || (code == KeyEvent.KEYCODE_DPAD_LEFT && !canRestart)
                         val soundKey = current.live && soundPanel != 0L && (code == KeyEvent.KEYCODE_DPAD_LEFT ||
-                            code == KeyEvent.KEYCODE_DPAD_RIGHT || okKey || code == KeyEvent.KEYCODE_BACK)
+                            code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_DPAD_UP || okKey || code == KeyEvent.KEYCODE_BACK)
                         if (needsVlc && !cardShown && engine?.ready != true) true
                         else if (soundKey) {
                             // Réglage du son ouvert : ◀ ▶ avancent ou retardent le son, OK ou Retour ferme
                             if (okKey || code == KeyEvent.KEYCODE_BACK) soundPanel = 0L
+                            else if (code == KeyEvent.KEYCODE_DPAD_UP) { soundPanel = 0L; smoothPresses++ }
                             else engine?.let {
                                 soundPanel = System.currentTimeMillis()
                                 soundDelay = (soundDelay + if (code == KeyEvent.KEYCODE_DPAD_RIGHT) 100 else -100).coerceIn(-5_000, 5_000)
@@ -1393,6 +1449,13 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                     onExit()
                 }
                 view.onControllerVisible = { controlsVisible = it }
+                view.onBackToVlc = if (current.live && Prefs.liveWithVlc) { {
+                    SoundMemory.setSmooth(current.url, 0)
+                    player.stop()
+                    error = null
+                    useVlc = true
+                    show("Retour au réglage normal de la chaîne")
+                } } else null
                 view.onCard = if (upNext != null || creditsOn) { ok -> card(ok) } else null
                 view.onNext = if (nearEnd && upNext == null) { { skipToNext(learn = !creditsOn || creditsLeft < 0) } } else null
                 view.onRestart = if (canRestart) { { restartProgramme() } } else null
@@ -1456,7 +1519,7 @@ fun PlayerScreen(item: PlayItem, onExit: () -> Unit) {
                     },
                     fontSize = 18.sp, fontWeight = FontWeight.Bold
                 )
-                Text("◀ son plus tôt   ·   ▶ son plus tard   ·   ⏪ autre piste   ·   OK : fermer", color = Muted, fontSize = 14.sp)
+                Text("◀ son plus tôt   ·   ▶ son plus tard   ·   ▲ image plus fluide   ·   ⏪ autre piste   ·   OK : fermer", color = Muted, fontSize = 14.sp)
             }
         }
 
